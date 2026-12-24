@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.ajyra.amarhishab.ui.theme.AmarTheme
 
 @Composable
 fun rememberShimmerBrush(): Brush {
@@ -49,9 +50,9 @@ fun rememberShimmerBrush(): Brush {
         label = "shimmer_translate"
     )
 
-    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
-    val baseColor = if (isDark) Color(0xFF202A45) else Color(0xFFE2E8F0)
-    val highlightColor = if (isDark) Color(0xFF354274) else Color(0xFFF1F5F9)
+    val colors = AmarTheme.colors
+    val baseColor = if (colors.isDark) colors.surfaceElevated else colors.borderSubtle
+    val highlightColor = if (colors.isDark) colors.borderStrong else colors.surfaceCard
 
     return Brush.linearGradient(
         colors = listOf(
@@ -69,6 +70,7 @@ fun DashboardSkeleton(
     modifier: Modifier = Modifier
 ) {
     val shimmerBrush = rememberShimmerBrush()
+    val colors = AmarTheme.colors
 
     LazyColumn(
         modifier = modifier
@@ -85,7 +87,7 @@ fun DashboardSkeleton(
                     .fillMaxWidth()
                     .height(180.dp),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                colors = CardDefaults.cardColors(containerColor = colors.surfaceCard)
             ) {
                 Column(
                     modifier = Modifier

@@ -42,8 +42,23 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE syncStatus != 'PENDING_DELETE' ORDER BY date DESC, createdAt DESC LIMIT :limit")
     fun getRecentTransactions(limit: Int): Flow<List<TransactionEntity>>
 
-    @Query("SELECT * FROM transactions WHERE isSynced = 0 OR syncStatus != 'SYNCED'")
+    @Query("SELECT * FROM transactions WHERE workspace = :workspace AND periodId = :periodId AND syncStatus != 'PENDING_DELETE' ORDER BY date DESC, createdAt DESC")
+    fun getTransactionsByPeriod(workspace: String, periodId: String): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions WHERE periodId = :periodId AND syncStatus != 'PENDING_DELETE' ORDER BY date DESC, createdAt DESC")
+    suspend fun getTransactionsByPeriodList(periodId: String): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE periodId = :periodId AND isCarryForward = 1 AND syncStatus != 'PENDING_DELETE' LIMIT 1")
+    suspend fun getCarryForwardForPeriod(periodId: String): TransactionEntity?
+
+    @Query("UPDATE transactions SET periodId = :newPeriodId WHERE periodId = :oldPeriodId")
+    suspend fun reassignPeriod(oldPeriodId: String, newPeriodId: String)
+
+    @Query("SELECT * FROM transactions WHERE syncStatus IN ('PENDING_CREATE', 'PENDING_UPDATE', 'FAILED')")
     suspend fun getPendingSyncTransactions(): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE syncStatus = 'PENDING_DELETE'")
+    suspend fun getPendingDeleteTransactions(): List<TransactionEntity>
 
     @Query("SELECT COUNT(*) FROM transactions WHERE syncStatus != 'PENDING_DELETE'")
     suspend fun getCount(): Int
@@ -56,4 +71,10 @@ interface TransactionDao {
 
     @Query("DELETE FROM transactions")
     suspend fun deleteAll()
+
+    @Query(
+        "SELECT COUNT(*) FROM transactions WHERE workspace = :workspace AND syncStatus != 'PENDING_DELETE' AND " +
+            "(LOWER(accountCode) IN (:accountRefs) OR LOWER(COALESCE(toAccountCode, '')) IN (:accountRefs))"
+    )
+    suspend fun countTransactionsUsingAccountRefs(workspace: String, accountRefs: List<String>): Int
 }

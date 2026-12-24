@@ -143,17 +143,21 @@ class CategoryManager private constructor(context: Context) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return false
 
-        // Check defaults
+        // Check defaults (by id, English name, or Bengali name)
         val defaultList = if (type == TransactionType.INCOME) DefaultCategories.incomeCategories else DefaultCategories.expenseCategories
         val inDefaults = defaultList.any {
-            it.nameEn.equals(trimmed, ignoreCase = true) || it.nameBn.equals(trimmed, ignoreCase = true)
+            it.id.equals(trimmed, ignoreCase = true) ||
+                it.nameEn.equals(trimmed, ignoreCase = true) ||
+                it.nameBn.equals(trimmed, ignoreCase = true)
         }
         if (inDefaults) return true
 
         // Check customs
         return _customCategories.value.any {
             it.id != excludeId && it.type == type &&
-                    (it.nameEn.equals(trimmed, ignoreCase = true) || it.nameBn.equals(trimmed, ignoreCase = true))
+                (it.id.equals(trimmed, ignoreCase = true) ||
+                    it.nameEn.equals(trimmed, ignoreCase = true) ||
+                    it.nameBn.equals(trimmed, ignoreCase = true))
         }
     }
 
@@ -349,6 +353,11 @@ class CategoryManager private constructor(context: Context) {
 
     fun getCategoryDisplayName(idOrName: String, isBengali: Boolean): String {
         val trimmed = idOrName.trim()
+        if (trimmed.equals("carry_forward", ignoreCase = true) ||
+            trimmed.equals("opening_balance", ignoreCase = true)
+        ) {
+            return if (isBengali) "পূর্ববর্তী মাসের জের" else "Opening Balance (Carry Forward)"
+        }
         val custom = _customCategories.value.firstOrNull {
             it.id.equals(trimmed, ignoreCase = true) || it.nameEn.equals(trimmed, ignoreCase = true)
         }
@@ -403,6 +412,12 @@ class CategoryManager private constructor(context: Context) {
                 val inst = CategoryManager(context.applicationContext)
                 INSTANCE = inst
                 inst
+            }
+        }
+
+        fun resetForTesting() {
+            synchronized(this) {
+                INSTANCE = null
             }
         }
     }

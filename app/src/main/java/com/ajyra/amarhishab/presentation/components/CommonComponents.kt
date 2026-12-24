@@ -24,8 +24,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -74,15 +78,22 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.HorizontalDivider
 import com.ajyra.amarhishab.data.local.CategoryManager
+import com.ajyra.amarhishab.model.AccountBalanceSummary
+import com.ajyra.amarhishab.model.AccountCategoryType
 import com.ajyra.amarhishab.model.AccountType
 import com.ajyra.amarhishab.model.Transaction
 import com.ajyra.amarhishab.model.TransactionType
 import com.ajyra.amarhishab.ui.theme.AccountBkash
 import com.ajyra.amarhishab.ui.theme.AccountNagad
+import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
+import com.ajyra.amarhishab.ui.theme.AmarRadius
+import com.ajyra.amarhishab.ui.theme.AmarTheme
 import com.ajyra.amarhishab.ui.theme.BankBlue
 import com.ajyra.amarhishab.ui.theme.CashGreen
 import com.ajyra.amarhishab.ui.theme.EmeraldPrimary
@@ -90,6 +101,7 @@ import com.ajyra.amarhishab.ui.theme.ExpenseRed
 import com.ajyra.amarhishab.ui.theme.FintechPrimary
 import com.ajyra.amarhishab.ui.theme.IncomeGreen
 import com.ajyra.amarhishab.ui.theme.TransferBlue
+import com.ajyra.amarhishab.ui.theme.tabular
 import com.ajyra.amarhishab.utils.CurrencyFormatter
 import com.ajyra.amarhishab.utils.DateUtils
 
@@ -116,18 +128,20 @@ fun AmarButton(
     isLoading: Boolean = false,
     testTag: String? = null
 ) {
+    val colors = AmarTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.97f else 1f,
-        animationSpec = tween(durationMillis = 150),
+        targetValue = if (isPressed) 0.98f else 1f,
+        animationSpec = tween(durationMillis = 120),
         label = "button_scale"
     )
 
     val finalModifier = modifier
-        .height(50.dp)
+        .defaultMinSize(minHeight = 48.dp)
         .scale(animatedScale)
         .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    val buttonContentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
 
     when (type) {
         AmarButtonType.PRIMARY -> {
@@ -135,14 +149,15 @@ fun AmarButton(
                 onClick = onClick,
                 enabled = enabled && !isLoading,
                 interactionSource = interactionSource,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(AmarRadius.md),
+                contentPadding = buttonContentPadding,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = FintechPrimary,
+                    containerColor = colors.primary,
                     contentColor = Color.White,
-                    disabledContainerColor = FintechPrimary.copy(alpha = 0.5f),
+                    disabledContainerColor = colors.primary.copy(alpha = 0.45f),
                     disabledContentColor = Color.White.copy(alpha = 0.7f)
                 ),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                 modifier = finalModifier
             ) {
                 ButtonContent(icon = icon, text = text, isLoading = isLoading, contentColor = Color.White)
@@ -153,20 +168,22 @@ fun AmarButton(
                 onClick = onClick,
                 enabled = enabled && !isLoading,
                 interactionSource = interactionSource,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(AmarRadius.md),
+                contentPadding = buttonContentPadding,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    containerColor = colors.surfaceSubtle,
+                    contentColor = colors.textPrimary,
+                    disabledContainerColor = colors.surfaceSubtle.copy(alpha = 0.45f),
+                    disabledContentColor = colors.textTertiary
                 ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                 modifier = finalModifier
             ) {
                 ButtonContent(
                     icon = icon,
                     text = text,
                     isLoading = isLoading,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    contentColor = colors.textPrimary
                 )
             }
         }
@@ -175,11 +192,12 @@ fun AmarButton(
                 onClick = onClick,
                 enabled = enabled && !isLoading,
                 interactionSource = interactionSource,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shape = RoundedCornerShape(AmarRadius.md),
+                contentPadding = buttonContentPadding,
+                border = BorderStroke(AmarBorderWidth.hairline, colors.borderStrong),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    disabledContentColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                    contentColor = colors.primary,
+                    disabledContentColor = colors.primary.copy(alpha = 0.4f)
                 ),
                 modifier = finalModifier
             ) {
@@ -187,7 +205,7 @@ fun AmarButton(
                     icon = icon,
                     text = text,
                     isLoading = isLoading,
-                    contentColor = MaterialTheme.colorScheme.primary
+                    contentColor = colors.primary
                 )
             }
         }
@@ -196,9 +214,10 @@ fun AmarButton(
                 onClick = onClick,
                 enabled = enabled && !isLoading,
                 interactionSource = interactionSource,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(AmarRadius.md),
+                contentPadding = buttonContentPadding,
                 colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.primary
+                    contentColor = colors.primary
                 ),
                 modifier = finalModifier
             ) {
@@ -206,7 +225,7 @@ fun AmarButton(
                     icon = icon,
                     text = text,
                     isLoading = isLoading,
-                    contentColor = MaterialTheme.colorScheme.primary
+                    contentColor = colors.primary
                 )
             }
         }
@@ -215,13 +234,15 @@ fun AmarButton(
                 onClick = onClick,
                 enabled = enabled && !isLoading,
                 interactionSource = interactionSource,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(AmarRadius.md),
+                contentPadding = buttonContentPadding,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ExpenseRed,
+                    containerColor = colors.negative,
                     contentColor = Color.White,
-                    disabledContainerColor = ExpenseRed.copy(alpha = 0.5f),
+                    disabledContainerColor = colors.negative.copy(alpha = 0.45f),
                     disabledContentColor = Color.White.copy(alpha = 0.7f)
                 ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                 modifier = finalModifier
             ) {
                 ButtonContent(icon = icon, text = text, isLoading = isLoading, contentColor = Color.White)
@@ -261,7 +282,10 @@ private fun ButtonContent(
                 text = text,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = contentColor
+                color = contentColor,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -280,38 +304,54 @@ fun FinanceTopBar(
     onNavigationClick: (() -> Unit)? = null,
     actions: @Composable (androidx.compose.foundation.layout.RowScope.() -> Unit)? = null
 ) {
-    TopAppBar(
-        title = {
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                if (subtitle != null) {
+    val colors = AmarTheme.colors
+    Column {
+        TopAppBar(
+            title = {
+                Column {
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-            }
-        },
-        navigationIcon = {
-            if (navigationIcon != null && onNavigationClick != null) {
-                IconButton(onClick = onNavigationClick) {
-                    Icon(imageVector = navigationIcon, contentDescription = "Back")
+            },
+            navigationIcon = {
+                if (navigationIcon != null && onNavigationClick != null) {
+                    IconButton(onClick = onNavigationClick) {
+                        Icon(
+                            imageVector = navigationIcon,
+                            contentDescription = "Back",
+                            tint = colors.textPrimary
+                        )
+                    }
                 }
-            }
-        },
-        actions = {
-            actions?.invoke(this)
-        },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
-            titleContentColor = MaterialTheme.colorScheme.onBackground
+            },
+            actions = {
+                actions?.invoke(this)
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = colors.surfaceCanvas,
+                titleContentColor = colors.textPrimary
+            )
         )
-    )
+        HorizontalDivider(
+            thickness = AmarBorderWidth.hairline,
+            color = colors.borderSubtle
+        )
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -367,7 +407,11 @@ fun HeroBalanceCard(
     onTransferClick: () -> Unit,
     modifier: Modifier = Modifier,
     isBalanceHidden: Boolean = false,
-    onToggleHideBalance: (() -> Unit)? = null
+    onToggleHideBalance: (() -> Unit)? = null,
+    openingBalance: Double = 0.0,
+    activePeriodLabel: String = "",
+    periodStartDate: String = "",
+    isMultiMonthContinued: Boolean = false
 ) {
     // Calm natural ambient motion: flock of birds gliding, gentle breeze, water ripple shimmer
     val infiniteTransition = rememberInfiniteTransition(label = "hero_nature_motion")
@@ -593,39 +637,70 @@ fun HeroBalanceCard(
                     .fillMaxWidth()
                     .padding(20.dp)
             ) {
-                // Header Row: Brand badge & Balance visibility toggle
+                // Header Row: Brand badge, Active Period pill, & Balance visibility toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // "AMAR HISHAB" Brand Badge with purple/indigo dot
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF0F1E33).copy(alpha = 0.85f),
-                        border = BorderStroke(1.dp, Color(0xFF1E3A5F)),
-                        modifier = Modifier.padding(top = 2.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        // "AMAR HISHAB" Brand Badge with purple/indigo dot
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFF0F1E33).copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, Color(0xFF1E3A5F)),
+                            modifier = Modifier.padding(top = 2.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF6366F1))
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "AMAR HISHAB",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    letterSpacing = 1.6.sp,
-                                    fontSize = 11.sp
-                                ),
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF38BDF8)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF6366F1))
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "AMAR HISHAB",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        letterSpacing = 1.6.sp,
+                                        fontSize = 11.sp
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF38BDF8),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        if (activePeriodLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF102A43).copy(alpha = 0.90f),
+                                border = BorderStroke(1.dp, Color(0xFF0EA5E9).copy(alpha = 0.55f)),
+                                modifier = Modifier.testTag("hero_period_badge")
+                            ) {
+                                Text(
+                                    text = if (isMultiMonthContinued) {
+                                        if (isBengali) "$activePeriodLabel · চলমান" else "$activePeriodLabel · Continued"
+                                    } else {
+                                        activePeriodLabel
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF7DD3FC),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
 
@@ -634,7 +709,7 @@ fun HeroBalanceCard(
                         IconButton(
                             onClick = onToggleHideBalance,
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .testTag("toggle_hide_balance_button")
                         ) {
                             Surface(
@@ -656,11 +731,11 @@ fun HeroBalanceCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Balance Label
                 Text(
-                    text = if (isBengali) "মোট উপলব্ধ ব্যালেন্স" else "Total Available Balance",
+                    text = if (isBengali) "হিসাবকালের উপলব্ধ ব্যালেন্স" else "Available Balance",
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                     fontWeight = FontWeight.Medium,
                     color = Color(0xFFCBD5E1)
@@ -679,14 +754,52 @@ fun HeroBalanceCard(
                     color = Color.White
                 )
 
-                // Subtitle
+                // Period start date & Opening Balance breakdown (Opening Balance strictly separated from Earned Income)
+                val periodCaption = if (periodStartDate.isNotBlank()) {
+                    val formattedStart = DateUtils.formatDisplayDate(periodStartDate, isBengali)
+                    if (isBengali) "শুরু: $formattedStart" else "Period started $formattedStart"
+                } else {
+                    if (isBengali) "সক্রিয় হিসাবকাল" else "Active accounting period"
+                }
                 Text(
-                    text = if (isBengali) "সকল অ্যাকাউন্ট সংযুক্ত" else "All accounts combined",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                    text = periodCaption,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = Color(0xFF94A3B8)
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF0E1D33).copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, Color(0xFF284162)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hero_opening_balance")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isBengali) "প্রারম্ভিক জের (Opening Balance)" else "Opening Balance",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF94A3B8)
+                        )
+                        Text(
+                            text = if (isBalanceHidden) "••••" else CurrencyFormatter.format(openingBalance, isBengali),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF7DD3FC),
+                            softWrap = false
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // Side-by-side Summary Panels (Income & Expense)
                 // Layout ensures amounts NEVER truncate, never show "...", and dynamically adapt text size
@@ -942,12 +1055,13 @@ fun AccountBalancePill(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
+    val colors = AmarTheme.colors
     val accentColor = when (accountType) {
         AccountType.BKASH -> AccountBkash
         AccountType.NAGAD -> AccountNagad
         AccountType.BANK -> BankBlue
         AccountType.CASH -> CashGreen
-        else -> EmeraldPrimary
+        else -> colors.primary
     }
 
     val icon = when (accountType) {
@@ -961,10 +1075,10 @@ fun AccountBalancePill(
         modifier = modifier
             .testTag("account_pill_${accountType.code}")
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(AmarRadius.lg),
+        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
@@ -972,9 +1086,9 @@ fun AccountBalancePill(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(accentColor.copy(alpha = 0.15f)),
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(AmarRadius.sm))
+                        .background(accentColor.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -988,17 +1102,106 @@ fun AccountBalancePill(
                 Text(
                     text = if (isBengali) accountType.displayNameBn else accountType.displayNameEn,
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textSecondary
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = CurrencyFormatter.format(balance, isBengali),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.tabular(),
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = colors.textPrimary,
+                maxLines = 1,
+                softWrap = false
             )
+        }
+    }
+}
+
+@Composable
+fun AccountBalancePill(
+    summary: AccountBalanceSummary,
+    isBengali: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val colors = AmarTheme.colors
+    val acc = summary.account
+    val accentColor = Color(acc.effectiveColorHex)
+    val icon = when (acc.categoryType) {
+        AccountCategoryType.MOBILE_BANKING -> Icons.Default.Smartphone
+        AccountCategoryType.BANK -> Icons.Default.AccountBalance
+        AccountCategoryType.CASH -> Icons.Default.Payments
+        AccountCategoryType.OTHER -> Icons.Default.Wallet
+    }
+    val tagKey = acc.legacyCode?.takeIf { it.isNotBlank() } ?: acc.id
+    val label = if (acc.isLegacyDefault && isBengali) {
+        when (acc.legacyCode) {
+            "cash" -> "ক্যাশ"
+            "bkash" -> "বিকাশ"
+            "nagad" -> "নগদ"
+            "bank" -> "ব্যাংক"
+            else -> acc.displayTitle
+        }
+    } else {
+        acc.displayTitle
+    }
+
+    Card(
+        modifier = modifier
+            .testTag("account_pill_$tagKey")
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        shape = RoundedCornerShape(AmarRadius.lg),
+        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(AmarRadius.sm))
+                        .background(accentColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = accentColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = CurrencyFormatter.format(summary.balance, isBengali),
+                style = MaterialTheme.typography.titleMedium.tabular(),
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (!acc.lastDigits.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "•••• ${acc.lastDigits}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp).tabular(),
+                    color = colors.textTertiary
+                )
+            }
         }
     }
 }
@@ -1007,17 +1210,20 @@ fun AccountBalancePill(
 // TRANSACTION ROW ITEM (PART 7)
 // -------------------------------------------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransactionRowItem(
     transaction: Transaction,
     isBengali: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accountDisplayName: String = transaction.accountCode
 ) {
+    val colors = AmarTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.98f else 1f,
+        targetValue = if (isPressed) 0.99f else 1f,
         animationSpec = tween(120),
         label = "tx_row_scale"
     )
@@ -1028,10 +1234,10 @@ fun TransactionRowItem(
             .scale(animatedScale)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag("transaction_item_${transaction.id}"),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(AmarRadius.md + 2.dp),
+        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1039,17 +1245,18 @@ fun TransactionRowItem(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Icon representing type with soft rounded container
             val (icon, bgColor, tintColor) = when (transaction.type) {
-                TransactionType.INCOME -> Triple(Icons.Default.ArrowDownward, IncomeGreen.copy(alpha = 0.12f), IncomeGreen)
-                TransactionType.EXPENSE -> Triple(Icons.Default.ArrowUpward, ExpenseRed.copy(alpha = 0.12f), ExpenseRed)
-                TransactionType.TRANSFER -> Triple(Icons.Default.SyncAlt, TransferBlue.copy(alpha = 0.12f), TransferBlue)
+                TransactionType.INCOME -> Triple(Icons.Default.ArrowDownward, colors.positiveSubtle, colors.positive)
+                TransactionType.EXPENSE -> Triple(Icons.Default.ArrowUpward, colors.negativeSubtle, colors.negative)
+                TransactionType.TRANSFER -> Triple(Icons.Default.SyncAlt, colors.infoSubtle, colors.info)
+                TransactionType.OPENING_BALANCE -> Triple(Icons.Default.Wallet, colors.primarySubtle, colors.primary)
+                TransactionType.UNKNOWN -> Triple(Icons.Default.ReceiptLong, colors.surfaceSubtle, colors.textSecondary)
             }
 
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(AmarRadius.md))
                     .background(bgColor),
                 contentAlignment = Alignment.Center
             ) {
@@ -1057,7 +1264,7 @@ fun TransactionRowItem(
                     imageVector = icon,
                     contentDescription = null,
                     tint = tintColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -1072,56 +1279,85 @@ fun TransactionRowItem(
                     text = categoryDisplayName,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Account Tag
+                Spacer(modifier = Modifier.height(3.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val typeTagLabel = when (transaction.type) {
+                        TransactionType.INCOME -> if (isBengali) "আয়" else "Income"
+                        TransactionType.EXPENSE -> if (isBengali) "ব্যয়" else "Expense"
+                        TransactionType.TRANSFER -> if (isBengali) "ট্রান্সফার" else "Transfer"
+                        TransactionType.OPENING_BALANCE -> if (isBengali) "জের" else "Opening"
+                        TransactionType.UNKNOWN -> if (isBengali) "অন্যান্য" else "Other"
+                    }
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        shape = RoundedCornerShape(AmarRadius.xs),
+                        color = bgColor
                     ) {
                         Text(
-                            text = transaction.accountCode,
+                            text = typeTagLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            fontWeight = FontWeight.SemiBold,
+                            color = tintColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(AmarRadius.xs),
+                        color = colors.surfaceSubtle
+                    ) {
+                        Text(
+                            text = accountDisplayName,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     val desc = transaction.description
-                    val details = if (!desc.isNullOrBlank()) desc else DateUtils.formatDisplay(transaction.date, isBengali)
-                    Text(
-                        text = details,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (!desc.isNullOrBlank()) {
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(horizontalAlignment = Alignment.End) {
                 val prefix = when (transaction.type) {
-                    TransactionType.INCOME -> "+ "
+                    TransactionType.INCOME, TransactionType.OPENING_BALANCE -> "+ "
                     TransactionType.EXPENSE -> "- "
-                    TransactionType.TRANSFER -> ""
+                    TransactionType.TRANSFER, TransactionType.UNKNOWN -> ""
                 }
                 val amountText = prefix + CurrencyFormatter.format(transaction.amount, isBengali)
                 Text(
                     text = amountText,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.tabular(),
                     fontWeight = FontWeight.Bold,
-                    color = tintColor
+                    color = tintColor,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = DateUtils.formatDisplay(transaction.date, isBengali),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = colors.textTertiary
                 )
             }
         }
@@ -1140,56 +1376,56 @@ fun EmptyStateView(
     onActionClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    val colors = AmarTheme.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(AmarRadius.lg),
+        color = colors.surfaceCard,
+        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle)
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(FintechPrimary.copy(alpha = 0.10f)),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(FintechPrimary.copy(alpha = 0.15f)),
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(AmarRadius.lg))
+                    .background(colors.primarySubtle),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.ReceiptLong,
                     contentDescription = null,
-                    tint = FintechPrimary,
-                    modifier = Modifier.size(28.dp)
+                    tint = colors.primary,
+                    modifier = Modifier.size(26.dp)
                 )
             }
-        }
-        Spacer(modifier = Modifier.height(18.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        if (actionLabel != null && onActionClick != null) {
-            Spacer(modifier = Modifier.height(20.dp))
-            AmarButton(
-                onClick = onActionClick,
-                text = actionLabel,
-                type = AmarButtonType.PRIMARY
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            if (actionLabel != null && onActionClick != null) {
+                Spacer(modifier = Modifier.height(18.dp))
+                AmarButton(
+                    onClick = onActionClick,
+                    text = actionLabel,
+                    type = AmarButtonType.PRIMARY
+                )
+            }
         }
     }
 }

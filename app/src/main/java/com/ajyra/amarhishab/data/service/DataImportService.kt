@@ -2,11 +2,18 @@ package com.ajyra.amarhishab.data.service
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
+import com.ajyra.amarhishab.data.local.AccountingPeriodDao
+import com.ajyra.amarhishab.data.local.AmarHishabDatabase
 import com.ajyra.amarhishab.data.local.CategoryManager
 import com.ajyra.amarhishab.data.local.TransactionDao
 import com.ajyra.amarhishab.data.local.TransactionEntity
+import com.ajyra.amarhishab.data.repository.AccountingPeriodRepository
 import com.ajyra.amarhishab.model.AccountType
+import com.ajyra.amarhishab.model.SyncStatus
 import com.ajyra.amarhishab.model.TransactionType
+import com.ajyra.amarhishab.model.Workspace
+import com.ajyra.amarhishab.utils.MoneyMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -60,7 +67,9 @@ data class ImportAnalysis(
     val duplicateRows: List<ParsedImportRow>,
     val newCategories: List<String>,
     val sampleRows: List<ParsedImportRow>,
-    val detectedFilesInsideZip: List<String> = emptyList()
+    val detectedFilesInsideZip: List<String> = emptyList(),
+    val targetWorkspace: String = Workspace.PERSONAL.id,
+    val targetPeriodId: String? = null
 )
 
 data class ImportResult(
@@ -158,16 +167,21 @@ object DataImportService {
             return true
         }
 
-        // Column header indicators
-        if (firstCol.contains("date") || firstCol.contains("তারিখ") || firstCol == "id" || firstCol == "#") {
+        // Comment & header indicators
+        if (firstCol.startsWith("#") || firstCol.contains("date") || firstCol.contains("তারিখ") || firstCol == "id") {
             return true
         }
 
         // Summary values: MUST NEVER BECOME TRANSACTIONS
-        if (joined.contains("total income") || joined.contains("মোট আয়") || joined.contains("মোট আয়") ||
+        if (joined.contains("total income") || joined.contains("earned income") ||
+            joined.contains("মোট আয়") || joined.contains("মোট আয়") ||
+            joined.contains("অর্জিত আয়") || joined.contains("অর্জিত আয়") ||
             joined.contains("total expense") || joined.contains("মোট ব্যয়") || joined.contains("মোট ব্যয়") ||
-            joined.contains("net balance") || joined.contains("নীট স্থিতি") || joined.contains("নীট ব্যালেন্স") ||
-            joined.contains("closing balance") || joined.contains("opening balance") || joined.contains("starting balance")) {
+            joined.contains("net balance") || joined.contains("net saved") ||
+            joined.contains("নীট স্থিতি") || joined.contains("নীট ব্যালেন্স") ||
+            joined.contains("available balance") || joined.contains("উপলব্ধ ব্যালেন্স") ||
+            joined.contains("closing balance") || joined.contains("opening balance") ||
+            joined.contains("starting balance") || joined.contains("প্রারম্ভিক স্থিতি")) {
             return true
         }
 
@@ -179,8 +193,14 @@ object DataImportService {
         uri: Uri,
         fileName: String,
         dao: TransactionDao,
-        customMapping: ColumnMapping? = null
+        customMapping: ColumnMapping? = null,
+        workspace: String = Workspace.PERSONAL.id,
+        activePeriodId: String? = null,
+        periodDao: AccountingPeriodDao? = null
     ): ImportAnalysis = withContext(Dispatchers.IO) {
+        val targetWs = Workspace.fromId(workspace).id
+        val resolvedPeriodId = activePeriodId?.takeIf { it.isNotBlank() }?.trim()
+            ?: periodDao?.getActivePeriod(targetWs)?.id
         val lowerName = fileName.lowercase()
         val isZip = lowerName.endsWith(".zip")
         val isXlsx = lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")
@@ -250,7 +270,9 @@ object DataImportService {
                 duplicateRows = emptyList(),
                 newCategories = emptyList(),
                 sampleRows = emptyList(),
-                detectedFilesInsideZip = zipFilesFound
+                detectedFilesInsideZip = zipFilesFound,
+                targetWorkspace = targetWs,
+                targetPeriodId = resolvedPeriodId
             )
         }
 
@@ -276,18 +298,32 @@ object DataImportService {
 
         val mapping = customMapping ?: autoDetectColumns(rawHeaders)
 
-        // Load existing transactions for duplicate detection
-        val existingEntities = dao.getAllTransactionsList()
+        // Load existing transactions strictly scoped by (workspace, periodId),
+        // excluding carry-forward / OPENING_BALANCE and PENDING_DELETE rows.
+        val existingEntities = dao.getTransactionsByWorkspaceList(targetWs)
+            .filter { entity ->
+                entity.syncStatus != SyncStatus.PENDING_DELETE.name &&
+                    !entity.isCarryForward &&
+                    TransactionType.fromString(entity.type) != TransactionType.OPENING_BALANCE &&
+                    (resolvedPeriodId == null || entity.periodId == resolvedPeriodId)
+            }
         val existingKeys = existingEntities.map {
-            "${it.date.trim()}_${String.format(Locale.US, "%.2f", it.amount)}_${it.type.trim().uppercase()}_${it.category.trim().lowercase()}"
+            importDedupKey(
+                date = it.date,
+                amount = it.amount,
+                typeValue = it.type,
+                category = it.category,
+                workspace = targetWs
+            )
         }.toSet()
 
         val categoryManager = CategoryManager.getInstance(context)
-        val defaultAndCustomCategories = categoryManager.getAllCategories().map { it.nameEn.lowercase() to it.nameBn.lowercase() }
+        val allCategories = categoryManager.getAllCategories()
         val knownCategoryNames = mutableSetOf<String>().apply {
-            defaultAndCustomCategories.forEach { (en, bn) ->
-                add(en)
-                add(bn)
+            allCategories.forEach { cat ->
+                add(cat.id.lowercase())
+                add(cat.nameEn.lowercase())
+                add(cat.nameBn.lowercase())
             }
         }
 
@@ -301,7 +337,13 @@ object DataImportService {
             val rowNum = index + 1
             val parseResult = parseRow(cols, mapping, rowNum)
             if (parseResult.isValid) {
-                val key = "${parseResult.date}_${String.format(Locale.US, "%.2f", parseResult.amount)}_${parseResult.type.value}_${parseResult.category.trim().lowercase()}"
+                val key = importDedupKey(
+                    date = parseResult.date,
+                    amount = parseResult.amount,
+                    typeValue = parseResult.type.value,
+                    category = parseResult.category,
+                    workspace = targetWs
+                )
                 if (existingKeys.contains(key)) {
                     val dup = parseResult.copy(isDuplicate = true)
                     duplicateList.add(dup)
@@ -332,8 +374,20 @@ object DataImportService {
             duplicateRows = duplicateList,
             newCategories = detectedNewCategories.toList(),
             sampleRows = sampleRows,
-            detectedFilesInsideZip = zipFilesFound
+            detectedFilesInsideZip = zipFilesFound,
+            targetWorkspace = targetWs,
+            targetPeriodId = resolvedPeriodId
         )
+    }
+
+    private fun importDedupKey(
+        date: String,
+        amount: Double,
+        typeValue: String,
+        category: String,
+        workspace: String
+    ): String {
+        return "${date.trim()}_${MoneyMath.toPoisha(amount)}_${typeValue.trim().uppercase(Locale.US)}_${category.trim().lowercase(Locale.US)}_${workspace.trim().uppercase(Locale.US)}"
     }
 
     private fun autoDetectColumns(headers: List<String>): ColumnMapping {
@@ -414,8 +468,9 @@ object DataImportService {
         // Amount
         val amountRaw = cols.getOrNull(mapping.amountColIndex)?.trim() ?: ""
         val cleanAmountStr = normalizeBengaliDigits(amountRaw).replace("[^0-9.-]".toRegex(), "")
-        val amountVal = cleanAmountStr.toDoubleOrNull()
-        if (amountVal == null || amountVal <= 0.0) {
+        val rawAmountVal = cleanAmountStr.toDoubleOrNull()
+        val amountPoisha = rawAmountVal?.let { MoneyMath.toPoishaOrNull(it) }
+        if (rawAmountVal == null || !rawAmountVal.isFinite() || amountPoisha == null || amountPoisha <= 0L) {
             return ParsedImportRow(
                 rowNumber = rowNumber,
                 date = normalizedDate,
@@ -428,6 +483,7 @@ object DataImportService {
                 errorReason = "Invalid amount ($amountRaw)"
             )
         }
+        val amountVal = MoneyMath.toBdt(amountPoisha)
 
         // Type
         val typeRaw = if (mapping.typeColIndex >= 0) cols.getOrNull(mapping.typeColIndex)?.trim()?.lowercase() ?: "" else ""
@@ -1019,8 +1075,43 @@ object DataImportService {
         context: Context,
         analysis: ImportAnalysis,
         skipDuplicates: Boolean,
-        dao: TransactionDao
+        dao: TransactionDao,
+        workspace: String = analysis.targetWorkspace,
+        activePeriodId: String? = analysis.targetPeriodId,
+        database: AmarHishabDatabase? = null
     ): ImportResult = withContext(Dispatchers.IO) {
+        val targetWs = Workspace.fromId(workspace).id
+
+        if (activePeriodId != null && activePeriodId.isBlank()) {
+            throw IllegalArgumentException("periodId must not be blank when importing transactions.")
+        }
+
+        val resolvedPeriodId: String = when {
+            !activePeriodId.isNullOrBlank() -> {
+                val trimmedId = activePeriodId.trim()
+                if (database != null) {
+                    val period = database.accountingPeriodDao().getPeriodById(trimmedId)
+                        ?: throw IllegalArgumentException("Target accounting period not found: $trimmedId")
+                    require(period.workspace == targetWs) {
+                        "Target period $trimmedId belongs to ${period.workspace}, expected $targetWs"
+                    }
+                }
+                trimmedId
+            }
+            database != null -> {
+                AccountingPeriodRepository(database).ensureActivePeriod(targetWs).id
+            }
+            else -> {
+                throw IllegalArgumentException(
+                    "Active accounting periodId is required for transaction import."
+                )
+            }
+        }
+
+        require(resolvedPeriodId.isNotBlank()) {
+            "Resolved accounting periodId must not be blank."
+        }
+
         val categoryManager = CategoryManager.getInstance(context)
 
         // 1. Auto-create new detected custom categories
@@ -1031,24 +1122,25 @@ object DataImportService {
             if (!categoryManager.isDuplicateName(catName, catType)) {
                 categoryManager.addCategory(
                     name = catName,
-                    type = catType
+                    type = catType,
+                    workspace = targetWs
                 )
                 createdCats++
             }
         }
 
-        // 2. Select rows to import
-        val rowsToImport = if (skipDuplicates) {
+        // 2. Select rows to import (never import OPENING_BALANCE via file import)
+        val rowsToImport = (if (skipDuplicates) {
             analysis.validRows
         } else {
             analysis.validRows + analysis.duplicateRows
-        }
+        }).filter { it.type != TransactionType.OPENING_BALANCE && it.type != TransactionType.UNKNOWN }
 
         val entities = rowsToImport.map { row ->
             TransactionEntity(
                 id = UUID.randomUUID().toString(),
                 type = row.type.value,
-                amount = row.amount,
+                amount = MoneyMath.normalizeBdt(row.amount),
                 category = row.category,
                 accountCode = row.accountCode,
                 toAccountCode = if (row.type == TransactionType.TRANSFER) (row.toAccountCode ?: AccountType.BKASH.code) else null,
@@ -1056,12 +1148,22 @@ object DataImportService {
                 description = row.note,
                 createdAt = System.currentTimeMillis(),
                 isSynced = false,
-                syncStatus = "PENDING_CREATE"
+                syncStatus = SyncStatus.PENDING_CREATE.name,
+                workspace = targetWs,
+                periodId = resolvedPeriodId,
+                isCarryForward = false,
+                sourcePeriodId = null
             )
         }
 
         if (entities.isNotEmpty()) {
-            dao.insertAll(entities)
+            if (database != null) {
+                database.withTransaction {
+                    dao.insertAll(entities)
+                }
+            } else {
+                dao.insertAll(entities)
+            }
         }
 
         ImportResult(

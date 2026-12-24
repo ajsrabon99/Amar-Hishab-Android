@@ -1,16 +1,30 @@
 package com.ajyra.amarhishab.data.repository
 
+import android.content.Context
 import android.util.Log
+import androidx.room.withTransaction
 import com.ajyra.amarhishab.analytics.AnalyticsManager
+import com.ajyra.amarhishab.data.local.AccountingPeriodEntity
+import com.ajyra.amarhishab.data.local.AmarHishabDatabase
+import com.ajyra.amarhishab.data.local.DebtDao
+import com.ajyra.amarhishab.data.local.DebtRecordEntity
+import com.ajyra.amarhishab.data.local.DebtRepaymentEntity
+import com.ajyra.amarhishab.data.local.EncryptedSessionManager
+import com.ajyra.amarhishab.data.local.FinancialAccountDao
+import com.ajyra.amarhishab.data.local.FinancialAccountEntity
 import com.ajyra.amarhishab.data.local.SavingsGoalDao
 import com.ajyra.amarhishab.data.local.SavingsGoalEntity
 import com.ajyra.amarhishab.data.local.TransactionDao
 import com.ajyra.amarhishab.data.local.TransactionEntity
+import com.ajyra.amarhishab.model.AccountBalanceSummary
+import com.ajyra.amarhishab.model.AccountCategoryType
 import com.ajyra.amarhishab.model.AccountExpense
-import com.ajyra.amarhishab.model.AccountType
 import com.ajyra.amarhishab.model.AppUpdateInfo
 import com.ajyra.amarhishab.model.CategoryExpense
+import com.ajyra.amarhishab.model.DebtOverviewSummary
+import com.ajyra.amarhishab.model.FinancialAccount
 import com.ajyra.amarhishab.model.FinancialSummary
+import com.ajyra.amarhishab.model.MonthlyComparison
 import com.ajyra.amarhishab.model.MonthlyReport
 import com.ajyra.amarhishab.model.SavingsGoal
 import com.ajyra.amarhishab.model.SmartSavingSuggestion
@@ -18,48 +32,222 @@ import com.ajyra.amarhishab.model.SmartSavingsPlan
 import com.ajyra.amarhishab.model.SyncStatus
 import com.ajyra.amarhishab.model.Transaction
 import com.ajyra.amarhishab.model.TransactionType
+import com.ajyra.amarhishab.model.Workspace
 import com.ajyra.amarhishab.network.AmarHishabApiService
 import com.ajyra.amarhishab.network.CreateTransactionRequestDto
 import com.ajyra.amarhishab.network.NetworkErrorParser
 import com.ajyra.amarhishab.network.NetworkResult
 import com.ajyra.amarhishab.network.TransferRequestDto
+import com.ajyra.amarhishab.notifications.NotificationEventProcessor
+import com.ajyra.amarhishab.utils.MoneyMath
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
-import java.util.UUID
-import kotlin.math.max
-import kotlin.math.round
-
-import java.util.Calendar
-import com.ajyra.amarhishab.model.MonthlyComparison
-import com.ajyra.amarhishab.data.local.EncryptedSessionManager
-import com.ajyra.amarhishab.model.Workspace
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.util.Calendar
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.round
 
 class FinanceRepository(
     private val transactionDao: TransactionDao,
     private val apiService: AmarHishabApiService,
     private val savingsGoalDao: SavingsGoalDao? = null,
-    private val sessionManager: EncryptedSessionManager? = null
+    private val sessionManager: EncryptedSessionManager? = null,
+    private val database: AmarHishabDatabase? = null,
+    private val periodRepository: AccountingPeriodRepository? = null,
+    private val accountDao: FinancialAccountDao? = null,
+    private val debtDao: DebtDao? = null,
+    private val appContext: Context? = null
 ) {
+
+    private val effectivePeriodRepository: AccountingPeriodRepository? =
+        periodRepository ?: database?.let { AccountingPeriodRepository(it) }
+
+    private val effectiveAccountDao: FinancialAccountDao? =
+        accountDao ?: database?.financialAccountDao()
+
+    private val effectiveDebtDao: DebtDao? =
+        debtDao ?: database?.debtDao()
 
     val activeWorkspace: StateFlow<Workspace> = sessionManager?.currentWorkspace
         ?: MutableStateFlow(Workspace.PERSONAL).asStateFlow()
 
     fun getActiveWorkspaceId(): String = activeWorkspace.value.id
 
+    fun getPeriodRepository(): AccountingPeriodRepository? = effectivePeriodRepository
+
+    suspend fun ensureDefaultAccountsSeeded() {
+        effectiveAccountDao?.insertAllIgnore(FinancialAccountEntity.defaultSeedEntities())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeAllAccounts(): Flow<List<FinancialAccount>> {
+        val dao = effectiveAccountDao ?: return flowOf(
+            FinancialAccountEntity.defaultSeedEntities()
+                .filter { it.workspace == getActiveWorkspaceId() }
+                .map { it.toDomain() }
+        )
+        return activeWorkspace.flatMapLatest { ws ->
+            dao.observeAccountsByWorkspace(ws.id).map { list ->
+                if (list.isEmpty()) {
+                    FinancialAccountEntity.defaultSeedEntities()
+                        .filter { it.workspace == ws.id }
+                        .map { it.toDomain() }
+                } else {
+                    list.map { it.toDomain() }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeActiveAccounts(): Flow<List<FinancialAccount>> {
+        val dao = effectiveAccountDao ?: return flowOf(
+            FinancialAccountEntity.defaultSeedEntities()
+                .filter { it.workspace == getActiveWorkspaceId() }
+                .map { it.toDomain() }
+        )
+        return activeWorkspace.flatMapLatest { ws ->
+            dao.observeActiveAccountsByWorkspace(ws.id).map { list ->
+                if (list.isEmpty()) {
+                    FinancialAccountEntity.defaultSeedEntities()
+                        .filter { it.workspace == ws.id }
+                        .map { it.toDomain() }
+                } else {
+                    list.map { it.toDomain() }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeAccountsWithBalances(): Flow<List<AccountBalanceSummary>> {
+        return getFinancialSummary().map { it.accountBalances }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeDebtOverview(): Flow<DebtOverviewSummary> {
+        return getFinancialSummary().map { it.debtOverview }
+    }
+
+    suspend fun resolveAccountStorageCode(
+        rawCodeOrId: String,
+        workspace: String? = null
+    ): String? = withContext(Dispatchers.IO) {
+        val ws = Workspace.fromId(workspace ?: getActiveWorkspaceId()).id
+        val dao = effectiveAccountDao
+        if (dao != null) {
+            dao.insertAllIgnore(FinancialAccountEntity.defaultSeedEntities())
+            val wsAccounts = dao.getAccountsByWorkspaceList(ws).map { it.toDomain() }
+            val matched = FinancialAccountRepository.resolveAccount(rawCodeOrId, wsAccounts)
+            if (matched != null && !matched.isArchived) {
+                return@withContext FinancialAccountRepository.storageIdentifierForAccount(matched)
+            }
+        }
+        com.ajyra.amarhishab.model.AccountType.fromCodeOrNull(rawCodeOrId)?.code
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeActivePeriod(): Flow<AccountingPeriodEntity?> {
+        val repo = effectivePeriodRepository ?: return flowOf(null)
+        return activeWorkspace.flatMapLatest { ws ->
+            repo.observeActivePeriod(ws.id)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observePeriods(): Flow<List<AccountingPeriodEntity>> {
+        val repo = effectivePeriodRepository ?: return flowOf(emptyList())
+        return activeWorkspace.flatMapLatest { ws ->
+            repo.observePeriods(ws.id)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeArchivedPeriods(): Flow<List<AccountingPeriodEntity>> {
+        val repo = effectivePeriodRepository ?: return flowOf(emptyList())
+        return activeWorkspace.flatMapLatest { ws ->
+            repo.observeArchivedPeriods(ws.id)
+        }
+    }
+
+    suspend fun getPeriodById(periodId: String): AccountingPeriodEntity? =
+        effectivePeriodRepository?.getPeriodById(periodId)
+
+    suspend fun getArchivedPeriods(workspace: String = getActiveWorkspaceId()): List<AccountingPeriodEntity> =
+        effectivePeriodRepository?.getArchivedPeriods(workspace).orEmpty()
+
+    suspend fun resolvePeriodForDate(dateIso: String, workspace: String? = null): AccountingPeriodEntity? {
+        val ws = Workspace.fromId(workspace ?: getActiveWorkspaceId()).id
+        return effectivePeriodRepository?.resolvePeriodForDate(ws, dateIso)
+    }
+
+    suspend fun evaluateMonthTransition(workspace: String = getActiveWorkspaceId()): MonthEvaluationResult? =
+        effectivePeriodRepository?.evaluateMonthTransition(workspace)
+
+    suspend fun continuePreviousPeriod(workspace: String = getActiveWorkspaceId()): AccountingPeriodEntity? =
+        effectivePeriodRepository?.continuePreviousPeriod(workspace)
+
+    suspend fun startNewMonth(workspace: String = getActiveWorkspaceId()): StartNewMonthResult? =
+        effectivePeriodRepository?.startNewMonth(workspace)
+
+    suspend fun acceptCarryForward(workspace: String = getActiveWorkspaceId()): AccountingPeriodEntity? =
+        effectivePeriodRepository?.acceptCarryForward(workspace)
+
+    suspend fun declineCarryForward(workspace: String = getActiveWorkspaceId()): AccountingPeriodEntity? =
+        effectivePeriodRepository?.declineCarryForward(workspace)
+
+    suspend fun previewArchivedMutation(mutation: ArchivedTransactionMutation): ReconciliationPreview? =
+        effectivePeriodRepository?.previewArchivedMutation(mutation)
+
+    suspend fun commitArchivedMutation(
+        mutation: ArchivedTransactionMutation,
+        mode: ReconciliationMode
+    ): ReconciliationResult? = effectivePeriodRepository?.commitArchivedMutation(mutation, mode)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun getTransactionsByPeriod(periodId: String): Flow<List<Transaction>> {
+        return activeWorkspace.flatMapLatest { ws ->
+            transactionDao.getTransactionsByPeriod(ws.id, periodId).map { entities ->
+                entities.map { it.toDomain() }
+            }
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     fun getAllTransactions(): Flow<List<Transaction>> {
         return activeWorkspace.flatMapLatest { ws ->
             transactionDao.getTransactionsByWorkspace(ws.id).map { entities ->
                 entities.map { it.toDomain() }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun getActivePeriodTransactions(): Flow<List<Transaction>> {
+        return activeWorkspace.flatMapLatest { ws ->
+            val periodFlow = effectivePeriodRepository?.observeActivePeriod(ws.id) ?: flowOf(null)
+            combine(
+                transactionDao.getTransactionsByWorkspace(ws.id),
+                periodFlow
+            ) { entities, activePeriod ->
+                val domainTxs = entities.map { it.toDomain() }
+                when {
+                    activePeriod != null -> domainTxs.filter { it.periodId == activePeriod.id }
+                    effectivePeriodRepository == null -> domainTxs
+                    else -> emptyList()
+                }
             }
         }
     }
@@ -79,9 +267,37 @@ class FinanceRepository(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun getFinancialSummary(): Flow<FinancialSummary> {
-        return getAllTransactions().map { transactions ->
-            computeFinancialSummary(transactions)
+        return activeWorkspace.flatMapLatest { ws ->
+            val periodFlow = effectivePeriodRepository?.observeActivePeriod(ws.id) ?: flowOf(null)
+            val accountsFlow = effectiveAccountDao?.observeAccountsByWorkspace(ws.id) ?: flowOf(emptyList())
+            val debtsFlow = effectiveDebtDao?.observeDebtsByWorkspace(ws.id) ?: flowOf(emptyList())
+            val repaymentsFlow = effectiveDebtDao?.observeRepaymentsByWorkspace(ws.id) ?: flowOf(emptyList())
+
+            combine(
+                transactionDao.getTransactionsByWorkspace(ws.id),
+                periodFlow,
+                accountsFlow,
+                debtsFlow,
+                repaymentsFlow
+            ) { entities, activePeriod, accEntities, debtEntities, repaymentEntities ->
+                val domainTxs = entities.map { it.toDomain() }
+                val domainAccounts = if (accEntities.isEmpty()) {
+                    FinancialAccountEntity.defaultSeedEntities()
+                        .filter { it.workspace == ws.id }
+                        .map { it.toDomain() }
+                } else {
+                    accEntities.map { it.toDomain() }
+                }
+                computeFinancialSummary(
+                    allWorkspaceTransactions = domainTxs,
+                    activePeriod = activePeriod,
+                    accounts = domainAccounts,
+                    debts = debtEntities,
+                    repayments = repaymentEntities
+                )
+            }
         }
     }
 
@@ -100,31 +316,45 @@ class FinanceRepository(
         val prevYear = prevCal.get(Calendar.YEAR)
         val prevMonth = prevCal.get(Calendar.MONTH) + 1
 
-        val curMonthPrefix = String.format("%04d-%02d", curYear, curMonth)
-        val prevMonthPrefix = String.format("%04d-%02d", prevYear, prevMonth)
+        val curMonthPrefix = String.format(Locale.US, "%04d-%02d", curYear, curMonth)
+        val prevMonthPrefix = String.format(Locale.US, "%04d-%02d", prevYear, prevMonth)
 
-        var thisIncome = 0.0
-        var thisExpense = 0.0
+        var thisIncomePoisha = 0L
+        var thisExpensePoisha = 0L
         var thisCount = 0
 
-        var prevIncome = 0.0
-        var prevExpense = 0.0
+        var prevIncomePoisha = 0L
+        var prevExpensePoisha = 0L
         var prevCount = 0
 
         for (tx in transactions) {
+            if (tx.isCarryForward || tx.type == TransactionType.OPENING_BALANCE || tx.type == TransactionType.UNKNOWN) {
+                continue
+            }
+            val amtPoisha = MoneyMath.toPoisha(tx.amount)
             if (tx.date.startsWith(curMonthPrefix)) {
                 thisCount++
-                if (tx.type == TransactionType.INCOME) thisIncome += tx.amount
-                else if (tx.type == TransactionType.EXPENSE) thisExpense += tx.amount
+                when (tx.type) {
+                    TransactionType.INCOME -> thisIncomePoisha = MoneyMath.addPoisha(thisIncomePoisha, amtPoisha)
+                    TransactionType.EXPENSE -> thisExpensePoisha = MoneyMath.addPoisha(thisExpensePoisha, amtPoisha)
+                    TransactionType.TRANSFER, TransactionType.OPENING_BALANCE, TransactionType.UNKNOWN -> Unit
+                }
             } else if (tx.date.startsWith(prevMonthPrefix)) {
                 prevCount++
-                if (tx.type == TransactionType.INCOME) prevIncome += tx.amount
-                else if (tx.type == TransactionType.EXPENSE) prevExpense += tx.amount
+                when (tx.type) {
+                    TransactionType.INCOME -> prevIncomePoisha = MoneyMath.addPoisha(prevIncomePoisha, amtPoisha)
+                    TransactionType.EXPENSE -> prevExpensePoisha = MoneyMath.addPoisha(prevExpensePoisha, amtPoisha)
+                    TransactionType.TRANSFER, TransactionType.OPENING_BALANCE, TransactionType.UNKNOWN -> Unit
+                }
             }
         }
 
-        val thisNet = thisIncome - thisExpense
-        val prevNet = prevIncome - prevExpense
+        val thisIncome = MoneyMath.toBdt(thisIncomePoisha)
+        val thisExpense = MoneyMath.toBdt(thisExpensePoisha)
+        val prevIncome = MoneyMath.toBdt(prevIncomePoisha)
+        val prevExpense = MoneyMath.toBdt(prevExpensePoisha)
+        val thisNet = MoneyMath.toBdt(MoneyMath.subtractPoisha(thisIncomePoisha, thisExpensePoisha))
+        val prevNet = MoneyMath.toBdt(MoneyMath.subtractPoisha(prevIncomePoisha, prevExpensePoisha))
 
         val incomePct = when {
             prevIncome > 0.0 -> ((thisIncome - prevIncome) / prevIncome) * 100.0
@@ -139,7 +369,7 @@ class FinanceRepository(
         }
 
         val netPct = when {
-            prevNet != 0.0 -> ((thisNet - prevNet) / Math.abs(prevNet)) * 100.0
+            prevNet != 0.0 -> ((thisNet - prevNet) / abs(prevNet)) * 100.0
             thisNet != 0.0 -> 100.0
             else -> 0.0
         }
@@ -160,89 +390,188 @@ class FinanceRepository(
     }
 
     fun getCategoryExpenses(): Flow<List<CategoryExpense>> {
-        return getAllTransactions().map { transactions ->
+        return getActivePeriodTransactions().map { transactions ->
             computeCategoryExpenses(transactions)
         }
     }
 
-    private fun computeCategoryExpenses(transactions: List<Transaction>): List<CategoryExpense> {
-        val expenseTxs = transactions.filter { it.type == TransactionType.EXPENSE }
-        val totalExpense = expenseTxs.sumOf { it.amount }
-        if (totalExpense <= 0.0) return emptyList()
+    fun getCategoryIncomes(): Flow<List<CategoryExpense>> {
+        return getActivePeriodTransactions().map { transactions ->
+            computeCategoryIncomes(transactions)
+        }
+    }
 
-        val categoryMap = mutableMapOf<String, Double>()
+    private fun computeCategoryExpenses(transactions: List<Transaction>): List<CategoryExpense> {
+        val expenseTxs = transactions.filter {
+            it.type == TransactionType.EXPENSE &&
+                !it.isCarryForward &&
+                it.syncStatus != SyncStatus.PENDING_DELETE &&
+                MoneyMath.toPoisha(it.amount) > 0L
+        }
+        val totalExpensePoisha = MoneyMath.sumToPoisha(expenseTxs.map { it.amount })
+        if (totalExpensePoisha <= 0L) return emptyList()
+
+        val categoryMap = mutableMapOf<String, Long>()
         for (tx in expenseTxs) {
             val cat = tx.category.ifBlank { "Other Expense" }
-            categoryMap[cat] = (categoryMap[cat] ?: 0.0) + tx.amount
+            categoryMap[cat] = MoneyMath.addPoisha(categoryMap[cat] ?: 0L, MoneyMath.toPoisha(tx.amount))
         }
 
-        return categoryMap.map { (cat, amt) ->
-            val pct = (amt / totalExpense) * 100.0
+        return categoryMap.map { (cat, amtPoisha) ->
+            val amt = MoneyMath.toBdt(amtPoisha)
+            val pct = if (totalExpensePoisha > 0L) {
+                (amtPoisha.toDouble() / totalExpensePoisha.toDouble()) * 100.0
+            } else {
+                0.0
+            }
             CategoryExpense(category = cat, amount = amt, percentage = pct)
         }.sortedByDescending { it.amount }
     }
 
-    private fun computeFinancialSummary(transactions: List<Transaction>): FinancialSummary {
-        var cash = 0.0
-        var bkash = 0.0
-        var nagad = 0.0
-        var bank = 0.0
-        var totalIncome = 0.0
-        var totalExpense = 0.0
+    private fun computeCategoryIncomes(transactions: List<Transaction>): List<CategoryExpense> {
+        // Strictly earned income only: excludes OPENING_BALANCE, carry-forward entries, TRANSFER, EXPENSE, and deletes
+        val incomeTxs = transactions.filter {
+            it.type == TransactionType.INCOME &&
+                !it.isCarryForward &&
+                it.syncStatus != SyncStatus.PENDING_DELETE &&
+                MoneyMath.toPoisha(it.amount) > 0L
+        }
+        val totalIncomePoisha = MoneyMath.sumToPoisha(incomeTxs.map { it.amount })
+        if (totalIncomePoisha <= 0L) return emptyList()
 
-        for (tx in transactions) {
-            when (tx.type) {
-                TransactionType.INCOME -> {
-                    totalIncome += tx.amount
-                    when (AccountType.fromCode(tx.accountCode)) {
-                        AccountType.CASH -> cash += tx.amount
-                        AccountType.BKASH -> bkash += tx.amount
-                        AccountType.NAGAD -> nagad += tx.amount
-                        AccountType.BANK -> bank += tx.amount
-                    }
-                }
-                TransactionType.EXPENSE -> {
-                    totalExpense += tx.amount
-                    when (AccountType.fromCode(tx.accountCode)) {
-                        AccountType.CASH -> cash -= tx.amount
-                        AccountType.BKASH -> bkash -= tx.amount
-                        AccountType.NAGAD -> nagad -= tx.amount
-                        AccountType.BANK -> bank -= tx.amount
-                    }
-                }
-                TransactionType.TRANSFER -> {
-                    when (AccountType.fromCode(tx.accountCode)) {
-                        AccountType.CASH -> cash -= tx.amount
-                        AccountType.BKASH -> bkash -= tx.amount
-                        AccountType.NAGAD -> nagad -= tx.amount
-                        AccountType.BANK -> bank -= tx.amount
-                    }
-                    if (tx.toAccountCode != null) {
-                        when (AccountType.fromCode(tx.toAccountCode)) {
-                            AccountType.CASH -> cash += tx.amount
-                            AccountType.BKASH -> bkash += tx.amount
-                            AccountType.NAGAD -> nagad += tx.amount
-                            AccountType.BANK -> bank += tx.amount
-                        }
-                    }
-                }
-            }
+        val categoryMap = mutableMapOf<String, Long>()
+        for (tx in incomeTxs) {
+            val cat = tx.category.ifBlank { "other_income" }
+            categoryMap[cat] = MoneyMath.addPoisha(categoryMap[cat] ?: 0L, MoneyMath.toPoisha(tx.amount))
         }
 
-        val totalBalance = cash + bkash + nagad + bank
-        val totalSaved = totalIncome - totalExpense
-        val savingsRate = if (totalIncome > 0.0) (totalSaved / totalIncome) * 100.0 else 0.0
+        return categoryMap.map { (cat, amtPoisha) ->
+            val amt = MoneyMath.toBdt(amtPoisha)
+            val pct = if (totalIncomePoisha > 0L) {
+                (amtPoisha.toDouble() / totalIncomePoisha.toDouble()) * 100.0
+            } else {
+                0.0
+            }
+            CategoryExpense(category = cat, amount = amt, percentage = pct)
+        }.sortedByDescending { it.amount }
+    }
+
+    private fun computeFinancialSummary(
+        allWorkspaceTransactions: List<Transaction>,
+        activePeriod: AccountingPeriodEntity?,
+        accounts: List<FinancialAccount> = emptyList(),
+        debts: List<DebtRecordEntity> = emptyList(),
+        repayments: List<DebtRepaymentEntity> = emptyList()
+    ): FinancialSummary {
+        // 1. Cumulative real-world wallet balances across ALL periods + accounts + debt cashflows
+        val accountBalances = if (accounts.isNotEmpty()) {
+            FinancialAccountRepository.computeAccountBalances(
+                accounts = accounts,
+                transactions = allWorkspaceTransactions,
+                debts = debts,
+                repayments = repayments
+            )
+        } else {
+            emptyList()
+        }
+
+        val cashPoisha: Long
+        val bkashPoisha: Long
+        val nagadPoisha: Long
+        val bankPoisha: Long
+        val actualWalletTotalPoisha: Long
+
+        if (accountBalances.isNotEmpty()) {
+            var cashAcc = 0L
+            var bkashAcc = 0L
+            var nagadAcc = 0L
+            var bankAcc = 0L
+            var totalAcc = 0L
+
+            for (item in accountBalances) {
+                val acc = item.account
+                totalAcc = MoneyMath.addPoisha(totalAcc, item.balancePoisha)
+                when {
+                    acc.legacyCode == "cash" || acc.categoryType == AccountCategoryType.CASH ->
+                        cashAcc = MoneyMath.addPoisha(cashAcc, item.balancePoisha)
+                    acc.legacyCode == "bkash" || acc.providerName.contains("bkash", ignoreCase = true) ->
+                        bkashAcc = MoneyMath.addPoisha(bkashAcc, item.balancePoisha)
+                    acc.legacyCode == "nagad" || acc.providerName.contains("nagad", ignoreCase = true) ->
+                        nagadAcc = MoneyMath.addPoisha(nagadAcc, item.balancePoisha)
+                    acc.legacyCode == "bank" || acc.categoryType == AccountCategoryType.BANK ->
+                        bankAcc = MoneyMath.addPoisha(bankAcc, item.balancePoisha)
+                }
+            }
+            cashPoisha = cashAcc
+            bkashPoisha = bkashAcc
+            nagadPoisha = nagadAcc
+            bankPoisha = bankAcc
+            actualWalletTotalPoisha = totalAcc
+        } else {
+            val walletTotals = AccountingPeriodRepository.computeWalletPoishaTotals(allWorkspaceTransactions)
+            cashPoisha = walletTotals.cashPoisha
+            bkashPoisha = walletTotals.bkashPoisha
+            nagadPoisha = walletTotals.nagadPoisha
+            bankPoisha = walletTotals.bankPoisha
+            actualWalletTotalPoisha = walletTotals.totalPoisha
+        }
+
+        val debtOverview = if (debts.isNotEmpty()) {
+            val summaries = DebtRepository.buildDebtSummaries(
+                debts = debts.map { it.toDomain() },
+                repayments = repayments.map { it.toDomain() },
+                accounts = accounts
+            )
+            DebtRepository.computeOverview(summaries)
+        } else {
+            DebtOverviewSummary()
+        }
+
+        // 2. Active period metrics strictly from Earned Income & Normal Expense (never debt or transfers or account opening balance)
+        val activePeriodTxs = when {
+            activePeriod != null -> allWorkspaceTransactions.filter { it.periodId == activePeriod.id }
+            effectivePeriodRepository == null -> allWorkspaceTransactions
+            else -> emptyList()
+        }
+        val periodMetrics = AccountingPeriodRepository.computePeriodMetrics(activePeriodTxs)
+
+        val earnedIncomeBdt = MoneyMath.toBdt(periodMetrics.earnedIncomePoisha)
+        val expenseBdt = MoneyMath.toBdt(periodMetrics.expensePoisha)
+        val openingBdt = MoneyMath.toBdt(periodMetrics.openingPoisha)
+        val availableBalanceBdt = MoneyMath.toBdt(periodMetrics.availableBalancePoisha)
+        val savedBdt = MoneyMath.toBdt(periodMetrics.savedPoisha)
+        // Savings rate uses earned income ONLY (never opening balance)
+        val savingsRate = if (periodMetrics.earnedIncomePoisha > 0L) {
+            (savedBdt / earnedIncomeBdt) * 100.0
+        } else {
+            0.0
+        }
+
+        val periodLabel = when {
+            activePeriod == null -> ""
+            activePeriod.continuedMonthsCount > 0 && activePeriod.lastEvaluatedCalendarMonth != activePeriod.periodKey ->
+                "${activePeriod.periodKey}–${activePeriod.lastEvaluatedCalendarMonth}"
+            else -> activePeriod.periodKey
+        }
 
         return FinancialSummary(
-            totalBalance = totalBalance,
-            cashBalance = cash,
-            bkashBalance = bkash,
-            nagadBalance = nagad,
-            bankBalance = bank,
-            totalIncome = totalIncome,
-            totalExpense = totalExpense,
-            totalSaved = totalSaved,
-            savingsRate = savingsRate
+            totalBalance = availableBalanceBdt,
+            cashBalance = MoneyMath.toBdt(cashPoisha),
+            bkashBalance = MoneyMath.toBdt(bkashPoisha),
+            nagadBalance = MoneyMath.toBdt(nagadPoisha),
+            bankBalance = MoneyMath.toBdt(bankPoisha),
+            totalIncome = earnedIncomeBdt,
+            totalExpense = expenseBdt,
+            totalSaved = savedBdt,
+            savingsRate = savingsRate,
+            openingBalance = openingBdt,
+            actualWalletTotal = MoneyMath.toBdt(actualWalletTotalPoisha),
+            activePeriodId = activePeriod?.id ?: "",
+            activePeriodLabel = periodLabel,
+            isMultiMonthContinued = (activePeriod?.continuedMonthsCount ?: 0) > 0,
+            carryForwardVariance = activePeriod?.carryForwardVariance ?: 0.0,
+            accountBalances = accountBalances,
+            debtOverview = debtOverview
         )
     }
 
@@ -256,9 +585,9 @@ class FinanceRepository(
         val prevYear = prevCal.get(Calendar.YEAR)
         val prevMonth = prevCal.get(Calendar.MONTH) + 1
 
-        val curMonthPrefix = String.format("%04d-%02d", curYear, curMonth)
-        val prevMonthPrefix = String.format("%04d-%02d", prevYear, prevMonth)
-        val curYearPrefix = String.format("%04d", curYear)
+        val curMonthPrefix = String.format(Locale.US, "%04d-%02d", curYear, curMonth)
+        val prevMonthPrefix = String.format(Locale.US, "%04d-%02d", prevYear, prevMonth)
+        val curYearPrefix = String.format(Locale.US, "%04d", curYear)
 
         val filteredTxs: List<Transaction>
         val label: String
@@ -286,105 +615,123 @@ class FinanceRepository(
             }
         }
 
-        var income = 0.0
-        var expense = 0.0
-        val categoryExpenseMap = mutableMapOf<String, Double>()
-        val categoryIncomeMap = mutableMapOf<String, Double>()
-        val accountMap = mutableMapOf<String, Double>()
-
-        for (tx in filteredTxs) {
-            when (tx.type) {
-                TransactionType.INCOME -> {
-                    income += tx.amount
-                    categoryIncomeMap[tx.category] = (categoryIncomeMap[tx.category] ?: 0.0) + tx.amount
-                }
-                TransactionType.EXPENSE -> {
-                    expense += tx.amount
-                    categoryExpenseMap[tx.category] = (categoryExpenseMap[tx.category] ?: 0.0) + tx.amount
-                    accountMap[tx.accountCode] = (accountMap[tx.accountCode] ?: 0.0) + tx.amount
-                }
-                TransactionType.TRANSFER -> {}
-            }
-        }
-
-        val saved = income - expense
-
-        val categoryBreakdown = categoryExpenseMap.map { (cat, amt) ->
-            val pct = if (expense > 0.0) (amt / expense) * 100.0 else 0.0
-            CategoryExpense(category = cat, amount = amt, percentage = pct)
-        }.sortedByDescending { it.amount }
-
-        val incomeBreakdown = categoryIncomeMap.map { (cat, amt) ->
-            val pct = if (income > 0.0) (amt / income) * 100.0 else 0.0
-            CategoryExpense(category = cat, amount = amt, percentage = pct)
-        }.sortedByDescending { it.amount }
-
-        val accountBreakdown = accountMap.map { (code, amt) ->
-            val pct = if (expense > 0.0) (amt / expense) * 100.0 else 0.0
-            AccountExpense(accountCode = code, amount = amt, percentage = pct)
-        }.sortedByDescending { it.amount }
-
-        MonthlyReport(
-            month = repMonth,
+        buildReportFromTransactions(
+            transactions = filteredTxs,
             year = repYear,
-            income = income,
-            expense = expense,
-            saved = saved,
-            categoryBreakdown = categoryBreakdown,
-            paymentMethodBreakdown = accountBreakdown,
-            transactionCount = filteredTxs.size,
-            incomeBreakdown = incomeBreakdown,
+            month = repMonth,
             periodLabel = label
         )
     }
 
     suspend fun getMonthlyReport(year: Int, month: Int): MonthlyReport = withContext(Dispatchers.IO) {
         val all = getAllTransactions().firstOrNull().orEmpty()
-        val monthStr = String.format("%02d", month)
+        val monthStr = String.format(Locale.US, "%02d", month)
         val prefix = "$year-$monthStr"
-
         val monthTxs = all.filter { it.date.startsWith(prefix) }
-        var income = 0.0
-        var expense = 0.0
-        val categoryMap = mutableMapOf<String, Double>()
-        val categoryIncomeMap = mutableMapOf<String, Double>()
-        val accountMap = mutableMapOf<String, Double>()
+        buildReportFromTransactions(
+            transactions = monthTxs,
+            year = year,
+            month = month
+        )
+    }
 
-        for (tx in monthTxs) {
+    suspend fun getCalendarYearReport(year: Int): MonthlyReport = withContext(Dispatchers.IO) {
+        val all = getAllTransactions().firstOrNull().orEmpty()
+        val yearPrefix = String.format(Locale.US, "%04d-", year)
+        val yearTxs = all.filter { it.date.startsWith(yearPrefix) }
+        buildReportFromTransactions(
+            transactions = yearTxs,
+            year = year,
+            month = 1,
+            periodLabel = year.toString()
+        )
+    }
+
+    suspend fun getAccountingPeriodReport(periodId: String): MonthlyReport = withContext(Dispatchers.IO) {
+        val period = effectivePeriodRepository?.getPeriodById(periodId)
+        val periodTxs = transactionDao.getTransactionsByPeriodList(periodId).map { it.toDomain() }
+        val ym = period?.periodKey
+        val year = ym?.substringBefore("-")?.toIntOrNull() ?: Calendar.getInstance().get(Calendar.YEAR)
+        val month = ym?.substringAfter("-")?.toIntOrNull() ?: (Calendar.getInstance().get(Calendar.MONTH) + 1)
+        val label = when {
+            period == null -> ""
+            period.continuedMonthsCount > 0 && period.lastEvaluatedCalendarMonth != period.periodKey ->
+                "${period.periodKey}–${period.lastEvaluatedCalendarMonth}"
+            else -> period.periodKey
+        }
+        buildReportFromTransactions(
+            transactions = periodTxs,
+            year = year,
+            month = month,
+            periodLabel = label,
+            periodId = periodId
+        )
+    }
+
+    private fun buildReportFromTransactions(
+        transactions: List<Transaction>,
+        year: Int,
+        month: Int,
+        periodLabel: String = "",
+        periodId: String = ""
+    ): MonthlyReport {
+        var openingPoisha = 0L
+        var incomePoisha = 0L
+        var expensePoisha = 0L
+        var realTxCount = 0
+        val categoryExpenseMap = mutableMapOf<String, Long>()
+        val categoryIncomeMap = mutableMapOf<String, Long>()
+        val accountMap = mutableMapOf<String, Long>()
+
+        for (tx in transactions) {
+            if (tx.syncStatus == SyncStatus.PENDING_DELETE) continue
+            val amtPoisha = MoneyMath.toPoisha(tx.amount)
+            if (tx.isCarryForward || tx.type == TransactionType.OPENING_BALANCE) {
+                openingPoisha = MoneyMath.addPoisha(openingPoisha, amtPoisha)
+                continue
+            }
             when (tx.type) {
                 TransactionType.INCOME -> {
-                    income += tx.amount
-                    categoryIncomeMap[tx.category] = (categoryIncomeMap[tx.category] ?: 0.0) + tx.amount
+                    realTxCount++
+                    incomePoisha = MoneyMath.addPoisha(incomePoisha, amtPoisha)
+                    categoryIncomeMap[tx.category] = MoneyMath.addPoisha(categoryIncomeMap[tx.category] ?: 0L, amtPoisha)
                 }
                 TransactionType.EXPENSE -> {
-                    expense += tx.amount
-                    categoryMap[tx.category] = (categoryMap[tx.category] ?: 0.0) + tx.amount
-                    accountMap[tx.accountCode] = (accountMap[tx.accountCode] ?: 0.0) + tx.amount
+                    realTxCount++
+                    expensePoisha = MoneyMath.addPoisha(expensePoisha, amtPoisha)
+                    categoryExpenseMap[tx.category] = MoneyMath.addPoisha(categoryExpenseMap[tx.category] ?: 0L, amtPoisha)
+                    accountMap[tx.accountCode] = MoneyMath.addPoisha(accountMap[tx.accountCode] ?: 0L, amtPoisha)
                 }
                 TransactionType.TRANSFER -> {
-                    // Not included in income/expense report
+                    realTxCount++
                 }
+                TransactionType.OPENING_BALANCE, TransactionType.UNKNOWN -> Unit
             }
         }
 
-        val saved = income - expense
+        val income = MoneyMath.toBdt(incomePoisha)
+        val expense = MoneyMath.toBdt(expensePoisha)
+        val saved = MoneyMath.toBdt(MoneyMath.subtractPoisha(incomePoisha, expensePoisha))
 
-        val categoryBreakdown = categoryMap.map { (cat, amt) ->
+        val categoryBreakdown = categoryExpenseMap.map { (cat, amtPoisha) ->
+            val amt = MoneyMath.toBdt(amtPoisha)
             val pct = if (expense > 0.0) (amt / expense) * 100.0 else 0.0
             CategoryExpense(category = cat, amount = amt, percentage = pct)
         }.sortedByDescending { it.amount }
 
-        val incomeBreakdown = categoryIncomeMap.map { (cat, amt) ->
+        val incomeBreakdown = categoryIncomeMap.map { (cat, amtPoisha) ->
+            val amt = MoneyMath.toBdt(amtPoisha)
             val pct = if (income > 0.0) (amt / income) * 100.0 else 0.0
             CategoryExpense(category = cat, amount = amt, percentage = pct)
         }.sortedByDescending { it.amount }
 
-        val accountBreakdown = accountMap.map { (code, amt) ->
+        val accountBreakdown = accountMap.map { (code, amtPoisha) ->
+            val amt = MoneyMath.toBdt(amtPoisha)
             val pct = if (expense > 0.0) (amt / expense) * 100.0 else 0.0
             AccountExpense(accountCode = code, amount = amt, percentage = pct)
         }.sortedByDescending { it.amount }
 
-        MonthlyReport(
+        return MonthlyReport(
             month = month,
             year = year,
             income = income,
@@ -392,8 +739,11 @@ class FinanceRepository(
             saved = saved,
             categoryBreakdown = categoryBreakdown,
             paymentMethodBreakdown = accountBreakdown,
-            transactionCount = monthTxs.size,
-            incomeBreakdown = incomeBreakdown
+            transactionCount = realTxCount,
+            incomeBreakdown = incomeBreakdown,
+            periodLabel = periodLabel,
+            openingBalance = MoneyMath.toBdt(openingPoisha),
+            periodId = periodId
         )
     }
 
@@ -405,13 +755,51 @@ class FinanceRepository(
         toAccountCode: String? = null,
         date: String,
         description: String? = null,
-        workspace: String? = null
+        workspace: String? = null,
+        targetPeriodId: String? = null
     ): NetworkResult<Transaction> = withContext(Dispatchers.IO) {
+        if (type == TransactionType.OPENING_BALANCE || type == TransactionType.UNKNOWN) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Unsupported transaction type: ${type.value}",
+                messageBn = "এই লেনদেনের ধরন সমর্থিত নয়: ${type.value}"
+            )
+        }
+        val amountPoisha = MoneyMath.toPoishaOrNull(amount)
+        if (amountPoisha == null || amountPoisha <= 0L) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Amount must be a finite positive number.",
+                messageBn = "টাকার পরিমাণ শূন্যের বেশি সঠিক সংখ্যা হতে হবে।"
+            )
+        }
+        val normalizedAmount = MoneyMath.toBdt(amountPoisha)
+        val resolvedWorkspace = Workspace.fromId(workspace ?: getActiveWorkspaceId()).id
+
+        val resolvedPeriodId = if (!targetPeriodId.isNullOrBlank()) {
+            val targetPeriod = effectivePeriodRepository?.getPeriodById(targetPeriodId)
+            if (targetPeriod != null) {
+                if (targetPeriod.workspace != resolvedWorkspace) {
+                    return@withContext NetworkResult.Error(
+                        messageEn = "Selected accounting period belongs to a different workspace.",
+                        messageBn = "নির্বাচিত হিসাবকাল অন্য ওয়ার্কস্পেসের অন্তর্ভুক্ত।"
+                    )
+                }
+                if (targetPeriod.status == AccountingPeriodEntity.STATUS_ARCHIVED) {
+                    return@withContext NetworkResult.Error(
+                        messageEn = "Archived accounting periods require reconciliation confirmation.",
+                        messageBn = "আর্কাইভ করা হিসাবকালে লেনদেন যুক্ত করতে সমন্বয় নিশ্চিতকরণ প্রয়োজন।"
+                    )
+                }
+            }
+            targetPeriodId
+        } else {
+            effectivePeriodRepository?.ensureActivePeriod(resolvedWorkspace)?.id ?: ""
+        }
+
         val localId = UUID.randomUUID().toString()
         val localTx = Transaction(
             id = localId,
             type = type,
-            amount = amount,
+            amount = normalizedAmount,
             category = category,
             accountCode = accountCode,
             toAccountCode = toAccountCode,
@@ -420,16 +808,20 @@ class FinanceRepository(
             createdAt = System.currentTimeMillis(),
             isSynced = false,
             syncStatus = SyncStatus.PENDING_CREATE,
-            workspace = workspace ?: getActiveWorkspaceId()
+            workspace = resolvedWorkspace,
+            periodId = resolvedPeriodId,
+            isCarryForward = false,
+            sourcePeriodId = null
         )
         // Save immediately locally for zero-loss offline support
         transactionDao.insert(TransactionEntity.fromDomain(localTx))
         AnalyticsManager.logTransactionAction(action = "add", type = type.name, workspace = localTx.workspace)
+        appContext?.let { ctx -> runCatching { NotificationEventProcessor.onTransactionMutated(ctx, localTx) } }
 
         try {
             val req = CreateTransactionRequestDto(
                 type = type.value,
-                amount = amount,
+                amount = normalizedAmount,
                 category = category,
                 account = accountCode,
                 toAccount = toAccountCode,
@@ -438,11 +830,11 @@ class FinanceRepository(
             )
             val remoteDto = apiService.createTransaction(req)
             val syncedTx = localTx.copy(
-                id = remoteDto.id ?: localId,
+                id = remoteDto.id,
                 isSynced = true,
                 syncStatus = SyncStatus.SYNCED
             )
-            if (remoteDto.id != null && remoteDto.id != localId) {
+            if (remoteDto.id != localId) {
                 transactionDao.deleteById(localId)
             }
             transactionDao.insert(TransactionEntity.fromDomain(syncedTx))
@@ -465,15 +857,66 @@ class FinanceRepository(
         accountCode: String,
         toAccountCode: String? = null,
         date: String,
-        description: String? = null
+        description: String? = null,
+        targetPeriodId: String? = null
     ): NetworkResult<Transaction> = withContext(Dispatchers.IO) {
         val existing = transactionDao.getTransactionById(id)
-        val ws = existing?.workspace ?: getActiveWorkspaceId()
+        if (existing != null && (existing.isCarryForward || existing.type == TransactionType.OPENING_BALANCE.value)) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Carry-forward opening balance cannot be modified directly.",
+                messageBn = "পূর্ববর্তী মাসের জের সরাসরি পরিবর্তন করা যাবে না।"
+            )
+        }
+        if (type == TransactionType.OPENING_BALANCE || type == TransactionType.UNKNOWN) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Unsupported transaction type: ${type.value}",
+                messageBn = "এই লেনদেনের ধরন সমর্থিত নয়: ${type.value}"
+            )
+        }
+        val amountPoisha = MoneyMath.toPoishaOrNull(amount)
+        if (amountPoisha == null || amountPoisha <= 0L) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Amount must be a finite positive number.",
+                messageBn = "টাকার পরিমাণ শূন্যের বেশি সঠিক সংখ্যা হতে হবে।"
+            )
+        }
+
+        val normalizedAmount = MoneyMath.toBdt(amountPoisha)
+        val ws = Workspace.fromId(existing?.workspace ?: getActiveWorkspaceId()).id
+        val existingPeriod = existing?.periodId?.takeIf { it.isNotBlank() }?.let {
+            effectivePeriodRepository?.getPeriodById(it)
+        }
+        if (existingPeriod?.status == AccountingPeriodEntity.STATUS_ARCHIVED) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Archived period transactions must be modified via reconciliation.",
+                messageBn = "আর্কাইভ করা হিসাবকালের লেনদেন সমন্বয় প্রক্রিয়ার মাধ্যমে পরিবর্তন করতে হবে।"
+            )
+        }
+
+        val resolvedPeriodId = if (!targetPeriodId.isNullOrBlank()) {
+            val targetPeriod = effectivePeriodRepository?.getPeriodById(targetPeriodId)
+            if (targetPeriod != null && (targetPeriod.workspace != ws || targetPeriod.status == AccountingPeriodEntity.STATUS_ARCHIVED)) {
+                return@withContext NetworkResult.Error(
+                    messageEn = "Selected target period is not permitted for direct edit.",
+                    messageBn = "নির্বাচিত হিসাবকালে সরাসরি স্থানান্তর অনুমোদিত নয়।"
+                )
+            }
+            targetPeriodId
+        } else {
+            existing?.periodId?.takeIf { it.isNotBlank() }
+                ?: effectivePeriodRepository?.ensureActivePeriod(ws)?.id
+                ?: ""
+        }
+        val nextSyncStatus = if (existing?.syncStatus == SyncStatus.PENDING_CREATE.name) {
+            SyncStatus.PENDING_CREATE
+        } else {
+            SyncStatus.PENDING_UPDATE
+        }
         val finalCategory = if (type == TransactionType.TRANSFER) "transfer" else category
         val updatedTx = Transaction(
             id = id,
             type = type,
-            amount = amount,
+            amount = normalizedAmount,
             category = finalCategory,
             accountCode = accountCode,
             toAccountCode = toAccountCode,
@@ -481,23 +924,27 @@ class FinanceRepository(
             description = description,
             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
             isSynced = false,
-            syncStatus = SyncStatus.PENDING_UPDATE,
-            workspace = ws
+            syncStatus = nextSyncStatus,
+            workspace = ws,
+            periodId = resolvedPeriodId,
+            isCarryForward = false,
+            sourcePeriodId = existing?.sourcePeriodId
         )
         transactionDao.update(TransactionEntity.fromDomain(updatedTx))
         AnalyticsManager.logTransactionAction(action = "edit", type = type.name, workspace = ws)
+        appContext?.let { ctx -> runCatching { NotificationEventProcessor.onTransactionMutated(ctx, updatedTx) } }
 
         try {
             val req = CreateTransactionRequestDto(
                 type = type.value,
-                amount = amount,
+                amount = normalizedAmount,
                 category = finalCategory,
                 account = accountCode,
                 toAccount = toAccountCode,
                 date = date,
                 description = description
             )
-            val remoteDto = apiService.updateTransaction(id, req)
+            apiService.updateTransaction(id, req)
             val syncedTx = updatedTx.copy(isSynced = true, syncStatus = SyncStatus.SYNCED)
             transactionDao.update(TransactionEntity.fromDomain(syncedTx))
             NetworkResult.Success(syncedTx)
@@ -508,12 +955,50 @@ class FinanceRepository(
     }
 
     suspend fun deleteTransaction(id: String): NetworkResult<Unit> = withContext(Dispatchers.IO) {
-        transactionDao.deleteById(id)
-        AnalyticsManager.logTransactionAction(action = "delete", type = "transaction", workspace = getActiveWorkspaceId())
+        val existing = transactionDao.getTransactionById(id)
+        if (existing != null && (existing.isCarryForward || existing.type == TransactionType.OPENING_BALANCE.value)) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Carry-forward opening balance cannot be deleted directly.",
+                messageBn = "পূর্ববর্তী মাসের জের সরাসরি মুছে ফেলা যাবে না।"
+            )
+        }
+        val existingPeriod = existing?.periodId?.takeIf { it.isNotBlank() }?.let {
+            effectivePeriodRepository?.getPeriodById(it)
+        }
+        if (existingPeriod?.status == AccountingPeriodEntity.STATUS_ARCHIVED) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Archived period transactions must be deleted via reconciliation.",
+                messageBn = "আর্কাইভ করা হিসাবকালের লেনদেন সমন্বয় প্রক্রিয়ার মাধ্যমে মুছতে হবে।"
+            )
+        }
+
+        val workspaceId = existing?.workspace ?: getActiveWorkspaceId()
+        AnalyticsManager.logTransactionAction(action = "delete", type = "transaction", workspace = workspaceId)
+
+        if (existing == null) {
+            try {
+                apiService.deleteTransaction(id)
+            } catch (e: Exception) {
+                Log.w(TAG, "Delete remote call failed for missing local row: ${e.message}")
+            }
+            return@withContext NetworkResult.Success(Unit)
+        }
+
+        if (existing.syncStatus == SyncStatus.PENDING_CREATE.name ||
+            existing.syncStatus == SyncStatus.LOCAL_ONLY.name
+        ) {
+            // Never synced remotely; safe to remove immediately.
+            transactionDao.deleteById(id)
+            return@withContext NetworkResult.Success(Unit)
+        }
+
+        // Mark tombstone first so offline deletes never resurrect on subsequent remote sync.
+        transactionDao.markPendingDelete(id)
         try {
             apiService.deleteTransaction(id)
+            transactionDao.deleteById(id)
         } catch (e: Exception) {
-            Log.w(TAG, "Delete remote call failed: ${e.message}")
+            Log.w(TAG, "Delete remote call failed, preserved PENDING_DELETE tombstone: ${e.message}")
         }
         NetworkResult.Success(Unit)
     }
@@ -525,39 +1010,149 @@ class FinanceRepository(
         date: String,
         description: String?
     ): NetworkResult<Transaction> = withContext(Dispatchers.IO) {
+        val amountPoisha = MoneyMath.toPoishaOrNull(amount)
+        if (amountPoisha == null || amountPoisha <= 0L) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Please enter a valid transfer amount greater than zero.",
+                messageBn = "অনুগ্রহ করে শূন্যের বেশি সঠিক পরিমাণ টাকা উল্লেখ করুন।"
+            )
+        }
+
+        val ws = getActiveWorkspaceId()
+        val wsTransactions = transactionDao.getTransactionsByWorkspaceList(ws).map { it.toDomain() }
+
+        val resolvedFromCode: String
+        val resolvedToCode: String
+        val sourceNameEn: String
+        val sourceNameBn: String
+        val destLabel: String
+        val sourceBalancePoisha: Long
+
+        val accDao = effectiveAccountDao
+        if (accDao != null) {
+            accDao.insertAllIgnore(FinancialAccountEntity.defaultSeedEntities())
+            val wsAccounts = accDao.getAccountsByWorkspaceList(ws).map { it.toDomain() }
+            val fromEntity = FinancialAccountRepository.resolveAccount(fromAccount, wsAccounts)
+                ?: return@withContext NetworkResult.Error(
+                    messageEn = "Invalid source account.",
+                    messageBn = "সঠিক উৎস অ্যাকাউন্ট নির্বাচন করুন।"
+                )
+            val toEntity = FinancialAccountRepository.resolveAccount(toAccount, wsAccounts)
+                ?: return@withContext NetworkResult.Error(
+                    messageEn = "Invalid destination account.",
+                    messageBn = "সঠিক গন্তব্য অ্যাকাউন্ট নির্বাচন করুন।"
+                )
+            if (fromEntity.isArchived || toEntity.isArchived) {
+                return@withContext NetworkResult.Error(
+                    messageEn = "Archived accounts cannot participate in new transfers.",
+                    messageBn = "আর্কাইভ করা অ্যাকাউন্ট দিয়ে নতুন ট্রান্সফার করা যাবে না।"
+                )
+            }
+            if (fromEntity.id == toEntity.id) {
+                return@withContext NetworkResult.Error(
+                    messageEn = "Source and destination accounts must be different.",
+                    messageBn = "উৎস এবং গন্তব্য অ্যাকাউন্ট ভিন্ন হতে হবে।"
+                )
+            }
+
+            val debts = effectiveDebtDao?.getDebtsByWorkspaceList(ws).orEmpty()
+            val repayments = effectiveDebtDao?.getRepaymentsByWorkspaceList(ws).orEmpty()
+            val balances = FinancialAccountRepository.computeAccountBalances(
+                accounts = wsAccounts,
+                transactions = wsTransactions,
+                debts = debts,
+                repayments = repayments
+            )
+            sourceBalancePoisha = balances.firstOrNull { it.account.id == fromEntity.id }?.balancePoisha ?: 0L
+            resolvedFromCode = FinancialAccountRepository.storageIdentifierForAccount(fromEntity)
+            resolvedToCode = FinancialAccountRepository.storageIdentifierForAccount(toEntity)
+            sourceNameEn = fromEntity.displayTitle
+            sourceNameBn = fromEntity.displayTitle
+            destLabel = toEntity.displayTitle
+        } else {
+            val fromType = com.ajyra.amarhishab.model.AccountType.fromCodeOrNull(fromAccount)
+                ?: return@withContext NetworkResult.Error(
+                    messageEn = "Invalid source account.",
+                    messageBn = "সঠিক উৎস অ্যাকাউন্ট নির্বাচন করুন।"
+                )
+            val toType = com.ajyra.amarhishab.model.AccountType.fromCodeOrNull(toAccount)
+                ?: return@withContext NetworkResult.Error(
+                    messageEn = "Invalid destination account.",
+                    messageBn = "সঠিক গন্তব্য অ্যাকাউন্ট নির্বাচন করুন।"
+                )
+            if (fromType == toType) {
+                return@withContext NetworkResult.Error(
+                    messageEn = "Source and destination accounts must be different.",
+                    messageBn = "উৎস এবং গন্তব্য অ্যাকাউন্ট ভিন্ন হতে হবে।"
+                )
+            }
+            val walletTotals = AccountingPeriodRepository.computeWalletPoishaTotals(wsTransactions)
+            sourceBalancePoisha = when (fromType) {
+                com.ajyra.amarhishab.model.AccountType.CASH -> walletTotals.cashPoisha
+                com.ajyra.amarhishab.model.AccountType.BKASH -> walletTotals.bkashPoisha
+                com.ajyra.amarhishab.model.AccountType.NAGAD -> walletTotals.nagadPoisha
+                com.ajyra.amarhishab.model.AccountType.BANK -> walletTotals.bankPoisha
+            }
+            resolvedFromCode = fromType.code
+            resolvedToCode = toType.code
+            sourceNameEn = fromType.displayNameEn
+            sourceNameBn = fromType.displayNameBn
+            destLabel = toType.displayNameEn
+        }
+
+        if (sourceBalancePoisha <= 0L) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Selected source account has zero balance (৳0). Transfers cannot be made from an empty account.",
+                messageBn = "নির্বাচিত অ্যাকাউন্টে কোনো ব্যালেন্স নেই (৳০)। শূন্য ব্যালেন্সের অ্যাকাউন্ট থেকে ট্রান্সফার করা যাবে না।"
+            )
+        }
+        if (amountPoisha > sourceBalancePoisha) {
+            return@withContext NetworkResult.Error(
+                messageEn = "Insufficient balance in $sourceNameEn.",
+                messageBn = "$sourceNameBn অ্যাকাউন্টে পর্যাপ্ত ব্যালেন্স নেই।"
+            )
+        }
+
+        val normalizedAmount = MoneyMath.toBdt(amountPoisha)
+        val activePeriod = effectivePeriodRepository?.ensureActivePeriod(ws)
+
         val localId = UUID.randomUUID().toString()
         val localTx = Transaction(
             id = localId,
             type = TransactionType.TRANSFER,
-            amount = amount,
+            amount = normalizedAmount,
             category = "transfer",
-            accountCode = fromAccount,
-            toAccountCode = toAccount,
+            accountCode = resolvedFromCode,
+            toAccountCode = resolvedToCode,
             date = date,
-            description = description ?: "Transfer from $fromAccount to $toAccount",
+            description = description ?: "Transfer from $sourceNameEn to $destLabel",
             createdAt = System.currentTimeMillis(),
             isSynced = false,
             syncStatus = SyncStatus.PENDING_CREATE,
-            workspace = getActiveWorkspaceId()
+            workspace = ws,
+            periodId = activePeriod?.id ?: "",
+            isCarryForward = false,
+            sourcePeriodId = null
         )
         transactionDao.insert(TransactionEntity.fromDomain(localTx))
         AnalyticsManager.logTransactionAction(action = "add", type = "transfer", workspace = localTx.workspace)
+        appContext?.let { ctx -> runCatching { NotificationEventProcessor.onTransactionMutated(ctx, localTx) } }
 
         try {
             val req = TransferRequestDto(
-                fromAccount = fromAccount,
-                toAccount = toAccount,
-                amount = amount,
+                fromAccount = resolvedFromCode,
+                toAccount = resolvedToCode,
+                amount = normalizedAmount,
                 date = date,
                 description = description
             )
             val remoteDto = apiService.transferMoney(req)
             val syncedTx = localTx.copy(
-                id = remoteDto.id ?: localId,
+                id = remoteDto.id,
                 isSynced = true,
                 syncStatus = SyncStatus.SYNCED
             )
-            if (remoteDto.id != null && remoteDto.id != localId) {
+            if (remoteDto.id != localId) {
                 transactionDao.deleteById(localId)
             }
             transactionDao.insert(TransactionEntity.fromDomain(syncedTx))
@@ -570,26 +1165,185 @@ class FinanceRepository(
 
     suspend fun syncWithBackend(): NetworkResult<Unit> = withContext(Dispatchers.IO) {
         try {
-            // Fetch remote transactions
+            // 1. Push queued offline deletes first so deleted records are not re-fetched
+            val pendingDeletes = transactionDao.getPendingDeleteTransactions()
+            for (deletedEntity in pendingDeletes) {
+                if (deletedEntity.isCarryForward ||
+                    deletedEntity.type == TransactionType.OPENING_BALANCE.value ||
+                    deletedEntity.syncStatus == SyncStatus.LOCAL_ONLY.name
+                ) {
+                    continue
+                }
+                try {
+                    apiService.deleteTransaction(deletedEntity.id)
+                    transactionDao.deleteById(deletedEntity.id)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Pending delete push failed for ${deletedEntity.id}: ${e.message}")
+                }
+            }
+
+            // 2. Push pending creates/updates/failures (NEVER push LOCAL_ONLY or OPENING_BALANCE or carry-forward)
+            val pendingQueue = transactionDao.getPendingSyncTransactions()
+            for (entity in pendingQueue) {
+                if (entity.syncStatus == SyncStatus.LOCAL_ONLY.name ||
+                    entity.syncStatus == SyncStatus.PENDING_DELETE.name ||
+                    entity.isCarryForward ||
+                    entity.type == TransactionType.OPENING_BALANCE.value
+                ) {
+                    continue
+                }
+                try {
+                    val txType = TransactionType.fromString(entity.type)
+                    when {
+                        txType == TransactionType.UNKNOWN -> continue
+                        entity.syncStatus == SyncStatus.PENDING_UPDATE.name -> {
+                            val req = CreateTransactionRequestDto(
+                                type = txType.value,
+                                amount = entity.amount,
+                                category = entity.category,
+                                account = entity.accountCode,
+                                toAccount = entity.toAccountCode,
+                                date = entity.date,
+                                description = entity.description
+                            )
+                            apiService.updateTransaction(entity.id, req)
+                            transactionDao.update(
+                                entity.copy(isSynced = true, syncStatus = SyncStatus.SYNCED.name)
+                            )
+                        }
+                        txType == TransactionType.TRANSFER -> {
+                            val req = TransferRequestDto(
+                                fromAccount = entity.accountCode,
+                                toAccount = entity.toAccountCode ?: entity.accountCode,
+                                amount = entity.amount,
+                                date = entity.date,
+                                description = entity.description
+                            )
+                            val remoteDto = apiService.transferMoney(req)
+                            val synced = entity.copy(
+                                id = remoteDto.id,
+                                isSynced = true,
+                                syncStatus = SyncStatus.SYNCED.name
+                            )
+                            if (remoteDto.id != entity.id) {
+                                transactionDao.deleteById(entity.id)
+                            }
+                            transactionDao.insert(synced)
+                        }
+                        else -> {
+                            val req = CreateTransactionRequestDto(
+                                type = txType.value,
+                                amount = entity.amount,
+                                category = entity.category,
+                                account = entity.accountCode,
+                                toAccount = entity.toAccountCode,
+                                date = entity.date,
+                                description = entity.description
+                            )
+                            val remoteDto = apiService.createTransaction(req)
+                            val synced = entity.copy(
+                                id = remoteDto.id,
+                                isSynced = true,
+                                syncStatus = SyncStatus.SYNCED.name
+                            )
+                            if (remoteDto.id != entity.id) {
+                                transactionDao.deleteById(entity.id)
+                            }
+                            transactionDao.insert(synced)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Pending push failed for ${entity.id}: ${e.message}")
+                    if (entity.syncStatus == SyncStatus.PENDING_CREATE.name) {
+                        transactionDao.update(entity.copy(syncStatus = SyncStatus.FAILED.name, isSynced = false))
+                    }
+                }
+            }
+
+            // 3. Pull remote transactions safely without overwriting protected local records or resurrecting deletes
             val remoteList = apiService.getTransactions()
-            val entities = remoteList.map { dto ->
-                TransactionEntity(
-                    id = dto.id ?: UUID.randomUUID().toString(),
-                    type = dto.type ?: "expense",
-                    amount = dto.amount ?: 0.0,
-                    category = dto.category ?: "other_expense",
-                    accountCode = dto.account ?: "cash",
-                    toAccountCode = dto.toAccount,
-                    date = dto.date ?: "",
-                    description = dto.description,
-                    createdAt = System.currentTimeMillis(),
-                    isSynced = true,
-                    syncStatus = "SYNCED"
-                )
+            val personalActivePeriod = effectivePeriodRepository?.ensureActivePeriod(Workspace.PERSONAL.id)
+            val businessActivePeriodCache = mutableMapOf<String, AccountingPeriodEntity?>()
+
+            suspend fun resolveActivePeriodForWorkspace(ws: String): AccountingPeriodEntity? {
+                if (ws == Workspace.PERSONAL.id) return personalActivePeriod
+                return businessActivePeriodCache.getOrPut(ws) {
+                    effectivePeriodRepository?.ensureActivePeriod(ws)
+                }
             }
-            if (entities.isNotEmpty()) {
-                transactionDao.insertAll(entities)
+
+            val mergeBlock: suspend () -> Unit = {
+                for (dto in remoteList) {
+                    val parsedType = TransactionType.fromStringOrNull(dto.type)
+                    if (parsedType == TransactionType.OPENING_BALANCE) {
+                        continue
+                    }
+
+                    val existing = transactionDao.getTransactionById(dto.id)
+                    if (existing != null) {
+                        // Never resurrect PENDING_DELETE
+                        if (existing.syncStatus == SyncStatus.PENDING_DELETE.name) {
+                            continue
+                        }
+                        // Never overwrite LOCAL_ONLY, PENDING_UPDATE, PENDING_CREATE, FAILED, or carry-forward
+                        if (existing.isCarryForward ||
+                            existing.type == TransactionType.OPENING_BALANCE.value ||
+                            existing.syncStatus in PROTECTED_SYNC_STATUSES
+                        ) {
+                            continue
+                        }
+                        // Preserve workspace & period metadata on existing SYNCED records
+                        val preservedWs = Workspace.fromId(existing.workspace).id
+                        val preservedPeriodId = existing.periodId.takeIf { it.isNotBlank() }
+                            ?: resolveActivePeriodForWorkspace(preservedWs)?.id
+                            ?: ""
+
+                        transactionDao.insert(
+                            existing.copy(
+                                type = dto.type,
+                                amount = MoneyMath.normalizeBdt(dto.amount),
+                                category = dto.category,
+                                accountCode = dto.account,
+                                toAccountCode = dto.toAccount,
+                                date = dto.date,
+                                description = dto.description,
+                                workspace = preservedWs,
+                                periodId = preservedPeriodId,
+                                isSynced = true,
+                                syncStatus = SyncStatus.SYNCED.name
+                            )
+                        )
+                    } else {
+                        // New remote legacy DTO row -> assign to PERSONAL active period
+                        transactionDao.insert(
+                            TransactionEntity(
+                                id = dto.id,
+                                type = dto.type,
+                                amount = MoneyMath.normalizeBdt(dto.amount),
+                                category = dto.category,
+                                accountCode = dto.account,
+                                toAccountCode = dto.toAccount,
+                                date = dto.date,
+                                description = dto.description,
+                                createdAt = System.currentTimeMillis(),
+                                isSynced = true,
+                                syncStatus = SyncStatus.SYNCED.name,
+                                workspace = Workspace.PERSONAL.id,
+                                periodId = personalActivePeriod?.id ?: "",
+                                isCarryForward = false,
+                                sourcePeriodId = null
+                            )
+                        )
+                    }
+                }
             }
+
+            if (database != null) {
+                database.withTransaction { mergeBlock() }
+            } else {
+                mergeBlock()
+            }
+
             NetworkResult.Success(Unit)
         } catch (e: Exception) {
             Log.w(TAG, "Backend sync deferred: ${e.message}")
@@ -617,6 +1371,11 @@ class FinanceRepository(
 
     suspend fun clearLocalData() = withContext(Dispatchers.IO) {
         transactionDao.deleteAll()
+        database?.accountingPeriodDao()?.deleteAll()
+        effectiveDebtDao?.deleteAllRepayments()
+        effectiveDebtDao?.deleteAllDebts()
+        effectiveAccountDao?.deleteAll()
+        effectiveAccountDao?.insertAllIgnore(FinancialAccountEntity.defaultSeedEntities())
     }
 
     // =========================================================================
@@ -638,7 +1397,6 @@ class FinanceRepository(
         val dao = savingsGoalDao ?: return flowOf(null)
         return activeWorkspace.flatMapLatest { ws ->
             dao.getGoalsByWorkspace(ws.id).map { entities ->
-                // Priority: explicitly active goal on dashboard, or first in-progress goal, or first goal
                 val active = entities.firstOrNull { it.isActiveOnDashboard }
                     ?: entities.firstOrNull { it.savedAmount < it.targetAmount }
                     ?: entities.firstOrNull()
@@ -671,12 +1429,14 @@ class FinanceRepository(
             workspace = workspace ?: getActiveWorkspaceId()
         )
         dao.insert(entity)
+        appContext?.let { ctx -> runCatching { NotificationEventProcessor.evaluateSavingsGoals(ctx) } }
         entity.toDomain()
     }
 
     suspend fun updateSavingsGoal(goal: SavingsGoal) = withContext(Dispatchers.IO) {
         val dao = savingsGoalDao ?: return@withContext
         dao.update(SavingsGoalEntity.fromDomain(goal))
+        appContext?.let { ctx -> runCatching { NotificationEventProcessor.evaluateSavingsGoals(ctx) } }
     }
 
     suspend fun deleteSavingsGoal(id: String) = withContext(Dispatchers.IO) {
@@ -688,6 +1448,7 @@ class FinanceRepository(
         if (amount <= 0.0) return@withContext
         val dao = savingsGoalDao ?: return@withContext
         dao.addMoneyToGoal(id, amount)
+        appContext?.let { ctx -> runCatching { NotificationEventProcessor.evaluateSavingsGoals(ctx) } }
     }
 
     suspend fun setActiveDashboardGoal(id: String) = withContext(Dispatchers.IO) {
@@ -695,13 +1456,8 @@ class FinanceRepository(
         dao.setActiveDashboardGoal(id)
     }
 
-    /**
-     * Analyzes actual transaction data to generate practical smart savings suggestions.
-     * Categorizes essential (Rent, Bills, WiFi, Utilities, Medical) vs discretionary (Food, Shopping, Entertainment, etc.)
-     * and suggests practical, realistic reductions based on what the user actually spent.
-     */
     fun getSmartSavingsPlan(goal: SavingsGoal): Flow<SmartSavingsPlan> {
-        return getAllTransactions().map { transactions ->
+        return getActivePeriodTransactions().map { transactions ->
             computeSmartSavingsPlan(goal, transactions)
         }
     }
@@ -710,7 +1466,7 @@ class FinanceRepository(
         val daysRemaining = goal.getDaysRemaining()
         val requiredMonthly = goal.getRequiredMonthly(daysRemaining)
 
-        val expenseTxs = transactions.filter { it.type == TransactionType.EXPENSE }
+        val expenseTxs = transactions.filter { it.type == TransactionType.EXPENSE && !it.isCarryForward }
         if (expenseTxs.isEmpty() || goal.isCompleted || requiredMonthly <= 0.0) {
             return SmartSavingsPlan(
                 goalId = goal.id,
@@ -722,16 +1478,17 @@ class FinanceRepository(
             )
         }
 
-        // Sum up total spending by category
-        val categoryExpenses = mutableMapOf<String, Double>()
+        val categoryExpensesPoisha = mutableMapOf<String, Long>()
         for (tx in expenseTxs) {
             val cat = tx.category.trim()
             if (cat.isNotBlank()) {
-                categoryExpenses[cat] = (categoryExpenses[cat] ?: 0.0) + tx.amount
+                categoryExpensesPoisha[cat] = MoneyMath.addPoisha(
+                    categoryExpensesPoisha[cat] ?: 0L,
+                    MoneyMath.toPoisha(tx.amount)
+                )
             }
         }
 
-        // Essential categories that should NOT be suggested for reduction
         val essentialKeywords = setOf(
             "rent", "house_rent", "house rent", "বাড়ি ভাড়া", "ভাড়া",
             "electricity", "বিদ্যুৎ", "বিদ্যুৎ বিল",
@@ -749,11 +1506,10 @@ class FinanceRepository(
 
         val suggestions = mutableListOf<SmartSavingSuggestion>()
 
-        // Analyze discretionary categories
-        categoryExpenses.forEach { (categoryName, totalSpent) ->
+        categoryExpensesPoisha.forEach { (categoryName, totalSpentPoisha) ->
+            val totalSpent = MoneyMath.toBdt(totalSpentPoisha)
             val isEssential = isEssentialCategory(categoryName)
             if (!isEssential && totalSpent >= 200.0) {
-                // Determine sensible reduction percentage based on category
                 val lower = categoryName.lowercase()
                 val (reductionPct, enReason, bnReason) = when {
                     lower.contains("shopping") || lower.contains("কেনাকাটা") || lower.contains("শপিং") -> {
@@ -817,11 +1573,10 @@ class FinanceRepository(
             }
         }
 
-        // Sort suggestions by highest potential savings
         suggestions.sortByDescending { it.potentialMonthlySavings }
         val topSuggestions = suggestions.take(4)
-        val totalPotentialSavings = topSuggestions.sumOf { it.potentialMonthlySavings }
-        val remainingRequired = max(0.0, requiredMonthly - totalPotentialSavings)
+        val totalPotentialSavings = MoneyMath.sumBdt(topSuggestions.map { it.potentialMonthlySavings })
+        val remainingRequired = max(0.0, MoneyMath.subtractBdt(requiredMonthly, totalPotentialSavings))
 
         return SmartSavingsPlan(
             goalId = goal.id,
@@ -835,6 +1590,12 @@ class FinanceRepository(
 
     companion object {
         private const val TAG = "FinanceRepository"
+        private val PROTECTED_SYNC_STATUSES = setOf(
+            SyncStatus.LOCAL_ONLY.name,
+            SyncStatus.PENDING_CREATE.name,
+            SyncStatus.PENDING_UPDATE.name,
+            SyncStatus.FAILED.name,
+            SyncStatus.PENDING_DELETE.name
+        )
     }
 }
-

@@ -1,25 +1,28 @@
 package com.ajyra.amarhishab.presentation.navigation
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -28,11 +31,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.ajyra.amarhishab.presentation.components.AddActionBottomSheet
+import com.ajyra.amarhishab.presentation.components.AmarBottomNavigationBar
+import com.ajyra.amarhishab.presentation.components.PeriodTransitionDialogs
+import com.ajyra.amarhishab.presentation.screens.AccountDetailScreen
+import com.ajyra.amarhishab.presentation.screens.AccountHubScreen
+import com.ajyra.amarhishab.presentation.screens.AddEditAccountScreen
+import com.ajyra.amarhishab.presentation.screens.AddEditDebtScreen
 import com.ajyra.amarhishab.presentation.screens.AddTransactionScreen
 import com.ajyra.amarhishab.presentation.screens.CustomCategoriesScreen
+import com.ajyra.amarhishab.presentation.screens.DebtDashboardScreen
+import com.ajyra.amarhishab.presentation.screens.DebtDetailScreen
 import com.ajyra.amarhishab.presentation.screens.EditTransactionScreen
 import com.ajyra.amarhishab.presentation.screens.HomeScreen
 import com.ajyra.amarhishab.presentation.screens.ImportDataScreen
+import com.ajyra.amarhishab.presentation.screens.NotificationCenterScreen
 import com.ajyra.amarhishab.presentation.screens.NotificationScreen
 import com.ajyra.amarhishab.presentation.screens.ProfileScreen
 import com.ajyra.amarhishab.presentation.screens.ReportsScreen
@@ -42,9 +55,13 @@ import com.ajyra.amarhishab.presentation.screens.SmartSpendingScreen
 import com.ajyra.amarhishab.presentation.screens.StatementScreen
 import com.ajyra.amarhishab.presentation.screens.TransactionsScreen
 import com.ajyra.amarhishab.presentation.screens.TransferScreen
+import com.ajyra.amarhishab.presentation.viewmodel.AccountManagementViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.AddTransactionViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.DashboardViewModel
+import com.ajyra.amarhishab.presentation.viewmodel.DebtViewModel
+import com.ajyra.amarhishab.presentation.viewmodel.NotificationCenterViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.NotificationViewModel
+import com.ajyra.amarhishab.presentation.viewmodel.PeriodTransitionViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.ProfileViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.ReportsViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.SavingsGoalsViewModel
@@ -53,18 +70,24 @@ import com.ajyra.amarhishab.presentation.viewmodel.SmartSpendingViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.TransactionsViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.TransferViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.ViewModelFactory
+import com.ajyra.amarhishab.ui.theme.AmarTheme
 
 @Composable
 fun AppNavigation(
     navController: NavHostController = rememberNavController(),
-    initialDestination: String? = null
+    initialDestination: String? = null,
+    deepLinkTrigger: Int = 0,
+    onDeepLinkHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val factory = remember { ViewModelFactory(context) }
 
-    LaunchedEffect(initialDestination) {
-        if (initialDestination != null && initialDestination != Screen.Home.route) {
-            navController.navigate(initialDestination)
+    LaunchedEffect(initialDestination, deepLinkTrigger) {
+        if (!initialDestination.isNullOrBlank() && initialDestination != Screen.Home.route) {
+            navController.navigate(initialDestination) {
+                launchSingleTop = true
+            }
+            onDeepLinkHandled()
         }
     }
 
@@ -76,12 +99,38 @@ fun AppNavigation(
     val profileViewModel: ProfileViewModel = viewModel(factory = factory)
     val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
     val notificationViewModel: NotificationViewModel = viewModel(factory = factory)
+    val notificationCenterViewModel: NotificationCenterViewModel = viewModel(factory = factory)
     val savingsGoalsViewModel: SavingsGoalsViewModel = viewModel(factory = factory)
     val smartSpendingViewModel: SmartSpendingViewModel = viewModel(factory = factory)
+    val periodTransitionViewModel: PeriodTransitionViewModel = viewModel(factory = factory)
+    val accountViewModel: AccountManagementViewModel = viewModel(factory = factory)
+    val debtViewModel: DebtViewModel = viewModel(factory = factory)
 
     val language by profileViewModel.language.collectAsState()
     val isBengali = language == "bn"
     val unreadCount by notificationViewModel.unreadCount.collectAsState()
+    val activeWorkspace by dashboardViewModel.activeWorkspace.collectAsState()
+    val periodDialogState by periodTransitionViewModel.dialogState.collectAsState()
+    val isPeriodProcessing by periodTransitionViewModel.isProcessing.collectAsState()
+    val periodErrorMessage by periodTransitionViewModel.errorMessage.collectAsState()
+    val unlockedPeriodIds by transactionsViewModel.unlockedPeriodIds.collectAsState()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                periodTransitionViewModel.evaluateTransition()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(activeWorkspace) {
+        periodTransitionViewModel.evaluateTransition(activeWorkspace.id)
+    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -122,77 +171,77 @@ fun AppNavigation(
                 route.startsWith("edit_transaction") -> "edit_transaction"
                 route.startsWith("transfer") -> "transfer"
                 route.startsWith("custom_categories") -> "custom_categories"
+                route.startsWith("notification_center") -> "notification_center"
                 route.startsWith("notifications") -> "notifications"
+                route.startsWith("account_detail") -> "account_detail"
+                route.startsWith("add_edit_account") -> "add_edit_account"
+                route == "account" -> "account"
+                route.startsWith("debts") -> "debts"
+                route.startsWith("add_edit_debt") -> "add_edit_debt"
+                route.startsWith("debt_detail") -> "debt_detail"
                 else -> route.substringBefore("/")
             }
             com.ajyra.amarhishab.analytics.AnalyticsManager.logScreenView(cleanScreenName)
+            if (route.startsWith("settings")) {
+                settingsViewModel.refreshNotificationToggles()
+            }
         }
     }
 
     val bottomNavItems = listOf(
         Screen.Home,
         Screen.Transactions,
+        Screen.Add,
         Screen.Reports,
-        Screen.Profile
+        Screen.Account
     )
 
-    val showBottomBar = currentRoute in bottomNavItems.map { it.route }
+    val bottomBarRoutes = setOf(
+        Screen.Home.route,
+        Screen.Transactions.route,
+        Screen.Reports.route,
+        Screen.Account.route
+    )
+
+    var showAddMenuSheet by remember { mutableStateOf(false) }
+
+    val showBottomBar = currentRoute in bottomBarRoutes
+    val density = LocalDensity.current
+    val isKeyboardVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
 
     Scaffold(
+        containerColor = AmarTheme.colors.surfaceCanvas,
         bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(
-                    modifier = Modifier.testTag("bottom_navigation_bar"),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp
-                ) {
-                    bottomNavItems.forEach { screen ->
-                        val selected = currentRoute == screen.route
-                        NavigationBarItem(
-                            modifier = Modifier.testTag("nav_item_${screen.route}"),
-                            selected = selected,
-                            onClick = {
-                                if (currentRoute != screen.route) {
-                                    navController.navigate(screen.route) {
-                                        popUpTo(Screen.Home.route) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
+            if (showBottomBar && !isKeyboardVisible) {
+                AmarBottomNavigationBar(
+                    items = bottomNavItems,
+                    currentRoute = currentRoute,
+                    isBengali = isBengali,
+                    onItemSelected = { screen ->
+                        if (screen == Screen.Add) {
+                            showAddMenuSheet = true
+                        } else if (currentRoute != screen.route) {
+                            navController.navigate(screen.route) {
+                                popUpTo(Screen.Home.route) {
+                                    saveState = true
                                 }
-                            },
-                            icon = {
-                                screen.icon?.let { icon ->
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = if (isBengali) screen.titleBn else screen.titleEn
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = if (isBengali) screen.titleBn else screen.titleEn,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                                selectedIconColor = com.ajyra.amarhishab.ui.theme.FintechPrimary,
-                                selectedTextColor = com.ajyra.amarhishab.ui.theme.FintechPrimary,
-                                indicatorColor = com.ajyra.amarhishab.ui.theme.FintechPrimary.copy(alpha = 0.15f),
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        )
-                    }
-                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    },
+                    onAddClick = { showAddMenuSheet = true },
+                    isAddMenuOpen = showAddMenuSheet
+                )
             }
         }
     ) { innerPadding ->
         NavHost(
             navController = navController,
             startDestination = Screen.Home.route,
-            modifier = Modifier.padding(innerPadding),
+            modifier = Modifier
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
             enterTransition = {
                 fadeIn(animationSpec = tween(220))
             },
@@ -244,6 +293,22 @@ fun AppNavigation(
                     },
                     onNavigateToTransactions = {
                         navController.navigate(Screen.Transactions.route)
+                    },
+                    onNavigateToAccounts = {
+                        navController.navigate(Screen.Account.route) {
+                            popUpTo(Screen.Home.route) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    onNavigateToAccountDetail = { accountId ->
+                        navController.navigate(Screen.AccountDetail.createRoute(accountId))
+                    },
+                    onNavigateToAddAccount = {
+                        navController.navigate(Screen.AddEditAccount.createRoute())
+                    },
+                    onNavigateToDebtDashboard = {
+                        navController.navigate(Screen.DebtDashboard.route)
                     }
                 )
             }
@@ -262,7 +327,136 @@ fun AppNavigation(
             composable(Screen.Reports.route) {
                 ReportsScreen(
                     reportsViewModel = reportsViewModel,
-                    isBengali = isBengali
+                    isBengali = isBengali,
+                    onNavigateToDebtDashboard = {
+                        navController.navigate(Screen.DebtDashboard.route)
+                    }
+                )
+            }
+            composable(Screen.Account.route) {
+                AccountHubScreen(
+                    accountViewModel = accountViewModel,
+                    profileViewModel = profileViewModel,
+                    isBengali = isBengali,
+                    onNavigateToAddAccount = {
+                        navController.navigate(Screen.AddEditAccount.createRoute())
+                    },
+                    onNavigateToAccountDetail = { accountId ->
+                        navController.navigate(Screen.AccountDetail.createRoute(accountId))
+                    },
+                    onNavigateToTransfer = {
+                        navController.navigate(Screen.Transfer.route)
+                    },
+                    onNavigateToDebtDashboard = {
+                        navController.navigate(Screen.DebtDashboard.route)
+                    },
+                    onNavigateToProfile = {
+                        navController.navigate(Screen.Profile.route)
+                    },
+                    onNavigateToSettings = {
+                        navController.navigate(Screen.Settings.route)
+                    },
+                    onNavigateToStatement = {
+                        navController.navigate(Screen.Statement.route)
+                    },
+                    onNavigateToImportData = {
+                        navController.navigate(Screen.ImportData.route)
+                    },
+                    onNavigateToCustomCategories = {
+                        navController.navigate(Screen.CustomCategories.route)
+                    },
+                    onNavigateToSavingsGoals = {
+                        navController.navigate(Screen.SavingsGoals.route)
+                    }
+                )
+            }
+            composable(
+                route = Screen.AccountDetail.route,
+                arguments = listOf(navArgument("accountId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val accountId = backStackEntry.arguments?.getString("accountId") ?: ""
+                AccountDetailScreen(
+                    accountId = accountId,
+                    viewModel = accountViewModel,
+                    isBengali = isBengali,
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToEditAccount = { editId ->
+                        navController.navigate(Screen.AddEditAccount.createRoute(editId))
+                    },
+                    onNavigateToTransfer = {
+                        navController.navigate(Screen.Transfer.route)
+                    }
+                )
+            }
+            composable(
+                route = Screen.AddEditAccount.route,
+                arguments = listOf(
+                    navArgument("accountId") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
+            ) { backStackEntry ->
+                val accountId = backStackEntry.arguments?.getString("accountId")
+                AddEditAccountScreen(
+                    accountId = accountId,
+                    viewModel = accountViewModel,
+                    isBengali = isBengali,
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+            composable(Screen.DebtDashboard.route) {
+                DebtDashboardScreen(
+                    viewModel = debtViewModel,
+                    isBengali = isBengali,
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToAddDebt = {
+                        navController.navigate(Screen.AddEditDebt.createRoute())
+                    },
+                    onNavigateToDebtDetail = { debtId ->
+                        navController.navigate(Screen.DebtDetail.createRoute(debtId))
+                    }
+                )
+            }
+            composable(
+                route = Screen.AddEditDebt.route,
+                arguments = listOf(
+                    navArgument("debtId") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    },
+                    navArgument("direction") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
+            ) { backStackEntry ->
+                val debtId = backStackEntry.arguments?.getString("debtId")
+                val direction = backStackEntry.arguments?.getString("direction")
+                AddEditDebtScreen(
+                    debtId = debtId,
+                    initialDirectionCode = direction,
+                    viewModel = debtViewModel,
+                    isBengali = isBengali,
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                route = Screen.DebtDetail.route,
+                arguments = listOf(navArgument("debtId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val debtId = backStackEntry.arguments?.getString("debtId") ?: ""
+                DebtDetailScreen(
+                    debtId = debtId,
+                    viewModel = debtViewModel,
+                    isBengali = isBengali,
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToEditDebt = { editDebtId ->
+                        navController.navigate(Screen.AddEditDebt.createRoute(debtId = editDebtId))
+                    }
                 )
             }
             composable(Screen.Profile.route) {
@@ -288,8 +482,12 @@ fun AppNavigation(
                     onNavigateToCustomCategories = {
                         navController.navigate(Screen.CustomCategories.route)
                     },
+                    onNavigateToNotificationCenter = {
+                        navController.navigate(Screen.NotificationCenter.route)
+                    },
                     onDataRestored = {
                         dashboardViewModel.refresh()
+                        periodTransitionViewModel.evaluateTransition()
                     }
                 )
             }
@@ -297,7 +495,36 @@ fun AppNavigation(
                 NotificationScreen(
                     viewModel = notificationViewModel,
                     isBengali = isBengali,
-                    onNavigateBack = { navController.popBackStack() }
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenNotificationCenter = {
+                        navController.navigate(Screen.NotificationCenter.route)
+                    },
+                    onNavigateToDestination = { destRoute ->
+                        val targetRoute = when (destRoute) {
+                            Screen.Notifications.route -> null
+                            else -> destRoute
+                        }
+                        if (!targetRoute.isNullOrBlank()) {
+                            navController.navigate(targetRoute) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                )
+            }
+            composable(Screen.NotificationCenter.route) {
+                NotificationCenterScreen(
+                    viewModel = notificationCenterViewModel,
+                    isBengali = isBengali,
+                    onNavigateBack = {
+                        settingsViewModel.refreshNotificationToggles()
+                        navController.popBackStack()
+                    },
+                    onNavigateToHistory = {
+                        navController.navigate(Screen.Notifications.route) {
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
             composable(
@@ -321,6 +548,10 @@ fun AppNavigation(
                     transactionId = transactionId,
                     viewModel = addTransactionViewModel,
                     isBengali = isBengali,
+                    unlockedPeriodIds = unlockedPeriodIds,
+                    onUnlockArchivedPeriod = { periodId ->
+                        transactionsViewModel.unlockArchivedPeriod(periodId)
+                    },
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
@@ -344,6 +575,7 @@ fun AppNavigation(
                     onNavigateBack = { navController.popBackStack() },
                     onImportSuccess = {
                         dashboardViewModel.refresh()
+                        periodTransitionViewModel.evaluateTransition(activeWorkspace.id)
                     }
                 )
             }
@@ -367,6 +599,41 @@ fun AppNavigation(
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
+        }
+
+        PeriodTransitionDialogs(
+            dialogState = periodDialogState,
+            isProcessing = isPeriodProcessing,
+            errorMessage = periodErrorMessage,
+            isBengali = isBengali,
+            onStartNewMonth = { periodTransitionViewModel.startNewMonth() },
+            onContinuePreviousPeriod = { periodTransitionViewModel.continuePreviousPeriod() },
+            onAcceptCarryForward = { periodTransitionViewModel.acceptCarryForward() },
+            onDeclineCarryForward = { periodTransitionViewModel.declineCarryForward() },
+            onDismissError = { periodTransitionViewModel.clearError() }
+        )
+
+        if (showAddMenuSheet) {
+            AddActionBottomSheet(
+                isBengali = isBengali,
+                onDismiss = { showAddMenuSheet = false },
+                onAddIncome = {
+                    showAddMenuSheet = false
+                    navController.navigate(Screen.AddTransaction.createRoute(false))
+                },
+                onAddExpense = {
+                    showAddMenuSheet = false
+                    navController.navigate(Screen.AddTransaction.createRoute(true))
+                },
+                onTransferMoney = {
+                    showAddMenuSheet = false
+                    navController.navigate(Screen.Transfer.route)
+                },
+                onAddDebtRecord = {
+                    showAddMenuSheet = false
+                    navController.navigate(Screen.AddEditDebt.createRoute())
+                }
+            )
         }
     }
 }

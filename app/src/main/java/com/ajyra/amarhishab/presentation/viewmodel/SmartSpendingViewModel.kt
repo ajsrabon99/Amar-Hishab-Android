@@ -26,15 +26,17 @@ class SmartSpendingViewModel(
 
     val summary: StateFlow<SmartSpendingSummary> = combine(
         financeRepository.getAllTransactions(),
+        financeRepository.observeActivePeriod(),
         sessionManager.currentWorkspace,
         sessionManager.language,
         _manualRefreshTrigger
-    ) { transactions: List<Transaction>, workspace: Workspace, lang: String, _: Int ->
+    ) { transactions: List<Transaction>, activePeriod, workspace: Workspace, lang: String, _: Int ->
         val isBengali = lang == "bn"
         spendingPlannerManager.computeSmartSpending(
             allTransactions = transactions,
             workspace = workspace,
-            isBengali = isBengali
+            isBengali = isBengali,
+            activePeriodId = activePeriod?.id
         )
     }.stateIn(
         scope = viewModelScope,

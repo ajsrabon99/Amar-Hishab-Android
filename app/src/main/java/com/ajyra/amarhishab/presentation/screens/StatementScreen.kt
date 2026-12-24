@@ -1,10 +1,12 @@
 package com.ajyra.amarhishab.presentation.screens
 
 import android.widget.Toast
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,39 +16,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -60,20 +53,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ajyra.amarhishab.data.service.StatementExportService
-import com.ajyra.amarhishab.model.Transaction
-import com.ajyra.amarhishab.model.TransactionType
+import com.ajyra.amarhishab.presentation.components.AmarMetricTile
+import com.ajyra.amarhishab.presentation.components.AmarStatusBadge
 import com.ajyra.amarhishab.presentation.viewmodel.TransactionsViewModel
-import com.ajyra.amarhishab.ui.theme.EmeraldPrimary
-import com.ajyra.amarhishab.ui.theme.ExpenseRed
-import com.ajyra.amarhishab.ui.theme.IncomeGreen
+import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
+import com.ajyra.amarhishab.ui.theme.AmarRadius
+import com.ajyra.amarhishab.ui.theme.AmarTheme
+import com.ajyra.amarhishab.ui.theme.tabular
 import com.ajyra.amarhishab.utils.CurrencyFormatter
 import com.ajyra.amarhishab.utils.DateUtils
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +89,7 @@ enum class StatementFilterMode(val labelEn: String, val labelBn: String) {
     CUSTOM_RANGE("Custom Range", "কাস্টম রেঞ্জ")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StatementScreen(
     transactionsViewModel: TransactionsViewModel,
@@ -104,6 +99,7 @@ fun StatementScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val allTransactions by transactionsViewModel.allTransactions.collectAsState(initial = emptyList())
+    val accounts by transactionsViewModel.accounts.collectAsState()
 
     var selectedMode by remember { mutableStateOf(StatementFilterMode.SPECIFIC_MONTH) }
 
@@ -189,32 +185,46 @@ fun StatementScreen(
         }
     }
 
-    val totalIncome = remember(filteredTransactions) {
-        filteredTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+    val statementSummary = remember(filteredTransactions) {
+        StatementExportService.calculateSummary(filteredTransactions)
     }
-    val totalExpense = remember(filteredTransactions) {
-        filteredTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
-    }
-    val netBalance = totalIncome - totalExpense
+    val totalIncome = statementSummary.earnedIncome
+    val totalExpense = statementSummary.totalExpense
+    val netBalance = statementSummary.availableBalance
+
+    val colors = AmarTheme.colors
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.surfaceCard,
+        unfocusedContainerColor = colors.surfaceCard,
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = colors.borderSubtle,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary
+    )
 
     Scaffold(
+        containerColor = colors.surfaceCanvas,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (isBengali) "স্টেটমেন্ট ডাউনলোড" else "Download Statement",
-                        fontWeight = FontWeight.Bold
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (isBengali) "স্টেটমেন্ট ডাউনলোড" else "Download Statement",
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = colors.surfaceCard
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
                 )
-            )
+                HorizontalDivider(thickness = AmarBorderWidth.hairline, color = colors.borderSubtle)
+            }
         }
     ) { innerPadding ->
         Column(
@@ -230,47 +240,32 @@ fun StatementScreen(
                 Text(
                     text = if (isBengali) "ফিল্টার নির্বাচন করুন" else "Select Statement Period Filter",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary
                 )
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(
-                        StatementFilterMode.SPECIFIC_MONTH,
-                        StatementFilterMode.DATE_TO_DATE,
-                        StatementFilterMode.SPECIFIC_DATE
-                    ).forEach { mode ->
+                    StatementFilterMode.entries.forEach { mode ->
+                        val isSelected = selectedMode == mode
                         FilterChip(
-                            selected = selectedMode == mode,
+                            selected = isSelected,
                             onClick = { selectedMode = mode },
                             label = { Text(if (isBengali) mode.labelBn else mode.labelEn) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EmeraldPrimary,
-                                selectedLabelColor = Color.White
-                            )
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        StatementFilterMode.MONTH_TO_MONTH,
-                        StatementFilterMode.SPECIFIC_YEAR,
-                        StatementFilterMode.YEAR_TO_YEAR,
-                        StatementFilterMode.CUSTOM_RANGE
-                    ).forEach { mode ->
-                        FilterChip(
-                            selected = selectedMode == mode,
-                            onClick = { selectedMode = mode },
-                            label = { Text(if (isBengali) mode.labelBn else mode.labelEn) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EmeraldPrimary,
-                                selectedLabelColor = Color.White
+                                selectedContainerColor = colors.primary,
+                                selectedLabelColor = Color.White,
+                                containerColor = colors.surfaceCard,
+                                labelColor = colors.textPrimary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = colors.borderSubtle,
+                                selectedBorderColor = colors.primary
                             )
                         )
                     }
@@ -280,8 +275,10 @@ fun StatementScreen(
             // Input Fields Based on Filter Mode
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                shape = RoundedCornerShape(AmarRadius.lg),
+                colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -292,9 +289,12 @@ fun StatementScreen(
                             OutlinedTextField(
                                 value = specificDate,
                                 onValueChange = { specificDate = it },
+                                textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                 label = { Text(if (isBengali) "তারিখ (YYYY-MM-DD)" else "Specific Date (YYYY-MM-DD)") },
-                                leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null, tint = colors.primary) },
                                 singleLine = true,
+                                shape = RoundedCornerShape(AmarRadius.md),
+                                colors = fieldColors,
                                 modifier = Modifier.fillMaxWidth().testTag("filter_specific_date")
                             )
                         }
@@ -307,15 +307,21 @@ fun StatementScreen(
                                 OutlinedTextField(
                                     value = startDateText,
                                     onValueChange = { startDateText = it },
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                     label = { Text(if (isBengali) "শুরুর তারিখ" else "From Date") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    colors = fieldColors,
                                     modifier = Modifier.weight(1f).testTag("filter_start_date")
                                 )
                                 OutlinedTextField(
                                     value = endDateText,
                                     onValueChange = { endDateText = it },
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                     label = { Text(if (isBengali) "শেষের তারিখ" else "To Date") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    colors = fieldColors,
                                     modifier = Modifier.weight(1f).testTag("filter_end_date")
                                 )
                             }
@@ -329,45 +335,62 @@ fun StatementScreen(
                                 OutlinedTextField(
                                     value = selectedMonthNum.toString(),
                                     onValueChange = { selectedMonthNum = it.toIntOrNull()?.coerceIn(1, 12) ?: 1 },
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                     label = { Text(if (isBengali) "মাস (১-১২)" else "Month (1-12)") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    colors = fieldColors,
                                     modifier = Modifier.weight(1f).testTag("filter_month_num")
                                 )
                                 OutlinedTextField(
                                     value = selectedYear,
                                     onValueChange = { selectedYear = it },
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                     label = { Text(if (isBengali) "বছর" else "Year") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    colors = fieldColors,
                                     modifier = Modifier.weight(1f).testTag("filter_year_num")
                                 )
                             }
                         }
 
                         StatementFilterMode.MONTH_TO_MONTH -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = startMonthNum.toString(),
-                                    onValueChange = { startMonthNum = it.toIntOrNull()?.coerceIn(1, 12) ?: 1 },
-                                    label = { Text(if (isBengali) "শুরুর মাস" else "From Month") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = endMonthNum.toString(),
-                                    onValueChange = { endMonthNum = it.toIntOrNull()?.coerceIn(1, 12) ?: 12 },
-                                    label = { Text(if (isBengali) "শেষের মাস" else "To Month") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = startMonthNum.toString(),
+                                        onValueChange = { startMonthNum = it.toIntOrNull()?.coerceIn(1, 12) ?: 1 },
+                                        textStyle = MaterialTheme.typography.bodyLarge.tabular(),
+                                        label = { Text(if (isBengali) "শুরুর মাস" else "From Month") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(AmarRadius.md),
+                                        colors = fieldColors,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = endMonthNum.toString(),
+                                        onValueChange = { endMonthNum = it.toIntOrNull()?.coerceIn(1, 12) ?: 12 },
+                                        textStyle = MaterialTheme.typography.bodyLarge.tabular(),
+                                        label = { Text(if (isBengali) "শেষের মাস" else "To Month") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(AmarRadius.md),
+                                        colors = fieldColors,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = selectedYear,
                                     onValueChange = { selectedYear = it },
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                     label = { Text(if (isBengali) "বছর" else "Year") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(1f)
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    colors = fieldColors,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -376,9 +399,12 @@ fun StatementScreen(
                             OutlinedTextField(
                                 value = selectedYear,
                                 onValueChange = { selectedYear = it },
+                                textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                 label = { Text(if (isBengali) "বছর (YYYY)" else "Specific Year (YYYY)") },
-                                leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = colors.primary) },
                                 singleLine = true,
+                                shape = RoundedCornerShape(AmarRadius.md),
+                                colors = fieldColors,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -391,15 +417,21 @@ fun StatementScreen(
                                 OutlinedTextField(
                                     value = startYear,
                                     onValueChange = { startYear = it },
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                     label = { Text(if (isBengali) "শুরুর বছর" else "From Year") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    colors = fieldColors,
                                     modifier = Modifier.weight(1f)
                                 )
                                 OutlinedTextField(
                                     value = endYear,
                                     onValueChange = { endYear = it },
+                                    textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                                     label = { Text(if (isBengali) "শেষের বছর" else "To Year") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    colors = fieldColors,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -411,8 +443,10 @@ fun StatementScreen(
             // Summary Card Preview
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                shape = RoundedCornerShape(AmarRadius.lg),
+                colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -426,93 +460,81 @@ fun StatementScreen(
                         Text(
                             text = if (isBengali) "নির্বাচিত সময়সীমা" else "Selected Period",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = EmeraldPrimary.copy(alpha = 0.15f)
-                        ) {
-                            Text(
-                                text = "${filteredTransactions.size} ${if (isBengali) "টি লেনদেন" else "Transactions"}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = EmeraldPrimary,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        AmarStatusBadge(
+                            text = "${filteredTransactions.size} ${if (isBengali) "টি লেনদেন" else "Transactions"}",
+                            accentColor = colors.primary
+                        )
                     }
 
                     Text(
                         text = periodLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodyMedium.tabular(),
+                        color = colors.textSecondary
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // Total Income
-                        Card(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = if (isBengali) "মোট আয়" else "Income",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = CurrencyFormatter.format(totalIncome, isBengali),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = IncomeGreen
-                                )
-                            }
-                        }
-
-                        // Total Expense
-                        Card(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = if (isBengali) "মোট ব্যয়" else "Expense",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = CurrencyFormatter.format(totalExpense, isBengali),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ExpenseRed
+                    val stmtFontScale = LocalDensity.current.fontScale
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        if (maxWidth < 340.dp || stmtFontScale >= 1.3f) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AmarMetricTile(
+                                        label = if (isBengali) "মোট আয়" else "Income",
+                                        value = CurrencyFormatter.format(totalIncome, isBengali),
+                                        valueColor = colors.positive,
+                                        containerColor = colors.surfaceSubtle,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    AmarMetricTile(
+                                        label = if (isBengali) "মোট ব্যয়" else "Expense",
+                                        value = CurrencyFormatter.format(totalExpense, isBengali),
+                                        valueColor = colors.negative,
+                                        containerColor = colors.surfaceSubtle,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                AmarMetricTile(
+                                    label = if (isBengali) "নীট ব্যালেন্স" else "Net",
+                                    value = CurrencyFormatter.format(netBalance, isBengali),
+                                    valueColor = if (netBalance >= 0) colors.positive else colors.negative,
+                                    containerColor = colors.surfaceSubtle,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
-                        }
-
-                        // Net
-                        Card(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(
-                                    text = if (isBengali) "নীট ব্যালেন্স" else "Net",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AmarMetricTile(
+                                    label = if (isBengali) "মোট আয়" else "Income",
+                                    value = CurrencyFormatter.format(totalIncome, isBengali),
+                                    valueColor = colors.positive,
+                                    containerColor = colors.surfaceSubtle,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = CurrencyFormatter.format(netBalance, isBengali),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (netBalance >= 0) IncomeGreen else ExpenseRed
+                                AmarMetricTile(
+                                    label = if (isBengali) "মোট ব্যয়" else "Expense",
+                                    value = CurrencyFormatter.format(totalExpense, isBengali),
+                                    valueColor = colors.negative,
+                                    containerColor = colors.surfaceSubtle,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AmarMetricTile(
+                                    label = if (isBengali) "নীট ব্যালেন্স" else "Net",
+                                    value = CurrencyFormatter.format(netBalance, isBengali),
+                                    valueColor = if (netBalance >= 0) colors.positive else colors.negative,
+                                    containerColor = colors.surfaceSubtle,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
@@ -520,23 +542,26 @@ fun StatementScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             // Action Buttons
             Button(
                 onClick = {
+                    if (isExportingPdf || isExportingCsv) return@Button
+                    isExportingPdf = true
                     scope.launch {
-                        isExportingPdf = true
                         try {
                             val pdfFile = withContext(Dispatchers.IO) {
                                 StatementExportService.generatePdf(
                                     context = context,
                                     transactions = filteredTransactions,
                                     periodLabel = periodLabel,
-                                    totalIncome = totalIncome,
-                                    totalExpense = totalExpense,
-                                    netBalance = netBalance,
-                                    isBengali = isBengali
+                                    totalIncome = statementSummary.earnedIncome,
+                                    totalExpense = statementSummary.totalExpense,
+                                    netBalance = statementSummary.availableBalance,
+                                    isBengali = isBengali,
+                                    openingBalance = statementSummary.openingBalance,
+                                    accounts = accounts
                                 )
                             }
                             StatementExportService.shareFile(
@@ -557,33 +582,37 @@ fun StatementScreen(
                     .height(52.dp)
                     .testTag("download_pdf_button"),
                 enabled = !isExportingPdf && !isExportingCsv,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                shape = RoundedCornerShape(AmarRadius.md),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
             ) {
                 if (isExportingPdf) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
                 } else {
-                    Icon(imageVector = Icons.Default.PictureAsPdf, contentDescription = null)
+                    Icon(imageVector = Icons.Default.PictureAsPdf, contentDescription = null, tint = Color.White)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (isBengali) "PDF হিসেবে ডাউনলোড করুন" else "Download as PDF",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 15.sp,
+                        color = Color.White
                     )
                 }
             }
 
             OutlinedButton(
                 onClick = {
+                    if (isExportingPdf || isExportingCsv) return@OutlinedButton
+                    isExportingCsv = true
                     scope.launch {
-                        isExportingCsv = true
                         try {
                             val csvFile = withContext(Dispatchers.IO) {
                                 StatementExportService.generateCsv(
                                     context = context,
                                     transactions = filteredTransactions,
                                     periodLabel = periodLabel,
-                                    isBengali = isBengali
+                                    isBengali = isBengali,
+                                    accounts = accounts
                                 )
                             }
                             StatementExportService.shareFile(
@@ -604,17 +633,19 @@ fun StatementScreen(
                     .height(52.dp)
                     .testTag("download_csv_button"),
                 enabled = !isExportingPdf && !isExportingCsv,
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(AmarRadius.md),
+                border = BorderStroke(AmarBorderWidth.hairline, colors.borderStrong)
             ) {
                 if (isExportingCsv) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = EmeraldPrimary)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.primary)
                 } else {
-                    Icon(imageVector = Icons.Default.Download, contentDescription = null)
+                    Icon(imageVector = Icons.Default.Download, contentDescription = null, tint = colors.primary)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (isBengali) "CSV হিসেবে ডাউনলোড করুন" else "Download as CSV",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 15.sp,
+                        color = colors.textPrimary
                     )
                 }
             }

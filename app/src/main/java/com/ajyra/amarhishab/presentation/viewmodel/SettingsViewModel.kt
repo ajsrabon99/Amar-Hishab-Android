@@ -19,7 +19,8 @@ import kotlinx.coroutines.launch
 
 class SettingsViewModel(
     private val sessionManager: EncryptedSessionManager,
-    private val notificationRepository: NotificationRepository
+    private val notificationRepository: NotificationRepository,
+    private val onReminderConfigChanged: (() -> Unit)? = null
 ) : ViewModel() {
 
     val language: StateFlow<String> = sessionManager.language
@@ -53,11 +54,13 @@ class SettingsViewModel(
     fun toggleNotifications(enabled: Boolean) {
         sessionManager.setNotificationsEnabled(enabled)
         _notificationsEnabled.value = enabled
+        onReminderConfigChanged?.invoke()
     }
 
     fun toggleExpenseReminders(enabled: Boolean) {
         sessionManager.setExpenseReminders(enabled)
         _expenseReminders.value = enabled
+        onReminderConfigChanged?.invoke()
     }
 
     fun toggleMonthlySummary(enabled: Boolean) {
@@ -68,6 +71,11 @@ class SettingsViewModel(
     fun toggleAppLock(enabled: Boolean) {
         sessionManager.setAppLockEnabled(enabled)
         _appLock.value = enabled
+    }
+
+    fun refreshNotificationToggles() {
+        _notificationsEnabled.value = sessionManager.areNotificationsEnabled()
+        _expenseReminders.value = sessionManager.areExpenseRemindersEnabled()
     }
 
     fun checkForUpdates(

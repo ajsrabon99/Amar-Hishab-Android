@@ -1,12 +1,19 @@
 package com.ajyra.amarhishab.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.ajyra.amarhishab.model.SyncStatus
 import com.ajyra.amarhishab.model.Transaction
 import com.ajyra.amarhishab.model.TransactionType
 
-@Entity(tableName = "transactions")
+@Entity(
+    tableName = "transactions",
+    indices = [
+        Index(value = ["workspace", "periodId"]),
+        Index(value = ["isCarryForward"])
+    ]
+)
 data class TransactionEntity(
     @PrimaryKey
     val id: String,
@@ -20,7 +27,10 @@ data class TransactionEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val isSynced: Boolean = true,
     val syncStatus: String = "SYNCED",
-    val workspace: String = "PERSONAL"
+    val workspace: String = "PERSONAL",
+    val periodId: String = "",
+    val isCarryForward: Boolean = false,
+    val sourcePeriodId: String? = null
 ) {
     fun toDomain(): Transaction = Transaction(
         id = id,
@@ -33,12 +43,11 @@ data class TransactionEntity(
         description = description,
         createdAt = createdAt,
         isSynced = isSynced,
-        syncStatus = try {
-            SyncStatus.valueOf(syncStatus)
-        } catch (e: Exception) {
-            SyncStatus.SYNCED
-        },
-        workspace = workspace
+        syncStatus = SyncStatus.fromString(syncStatus),
+        workspace = workspace,
+        periodId = periodId,
+        isCarryForward = isCarryForward,
+        sourcePeriodId = sourcePeriodId
     )
 
     companion object {
@@ -54,7 +63,10 @@ data class TransactionEntity(
             createdAt = domain.createdAt,
             isSynced = domain.isSynced,
             syncStatus = domain.syncStatus.name,
-            workspace = domain.workspace
+            workspace = domain.workspace,
+            periodId = domain.periodId,
+            isCarryForward = domain.isCarryForward,
+            sourcePeriodId = domain.sourcePeriodId
         )
     }
 }

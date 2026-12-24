@@ -5,7 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.ajyra.amarhishab.data.local.AmarHishabDatabase
 import com.ajyra.amarhishab.data.local.EncryptedSessionManager
+import com.ajyra.amarhishab.data.repository.AccountingPeriodRepository
+import com.ajyra.amarhishab.data.repository.DebtRepository
 import com.ajyra.amarhishab.data.repository.FinanceRepository
+import com.ajyra.amarhishab.data.repository.FinancialAccountRepository
 import com.ajyra.amarhishab.network.AmarHishabApiService
 import com.ajyra.amarhishab.network.ApiClient
 
@@ -23,8 +26,30 @@ class ViewModelFactory(private val context: Context) : ViewModelProvider.Factory
         AmarHishabDatabase.getInstance(context)
     }
 
+    private val accountingPeriodRepository: AccountingPeriodRepository by lazy {
+        AccountingPeriodRepository(database)
+    }
+
+    private val financialAccountRepository: FinancialAccountRepository by lazy {
+        FinancialAccountRepository(database)
+    }
+
+    private val debtRepository: DebtRepository by lazy {
+        DebtRepository(database = database, appContext = context.applicationContext)
+    }
+
     private val financeRepository: FinanceRepository by lazy {
-        FinanceRepository(database.transactionDao(), apiService, database.savingsGoalDao(), sessionManager)
+        FinanceRepository(
+            transactionDao = database.transactionDao(),
+            apiService = apiService,
+            savingsGoalDao = database.savingsGoalDao(),
+            sessionManager = sessionManager,
+            database = database,
+            periodRepository = accountingPeriodRepository,
+            accountDao = database.financialAccountDao(),
+            debtDao = database.debtDao(),
+            appContext = context.applicationContext
+        )
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -52,14 +77,44 @@ class ViewModelFactory(private val context: Context) : ViewModelProvider.Factory
                 ProfileViewModel(financeRepository, sessionManager) as T
             }
             modelClass.isAssignableFrom(SettingsViewModel::class.java) -> {
-                SettingsViewModel(sessionManager, com.ajyra.amarhishab.data.local.NotificationRepository.getInstance(context)) as T
+                SettingsViewModel(
+                    sessionManager = sessionManager,
+                    notificationRepository = com.ajyra.amarhishab.data.local.NotificationRepository.getInstance(context),
+                    onReminderConfigChanged = {
+                        com.ajyra.amarhishab.notifications.NotificationScheduler.syncAll(context.applicationContext)
+                    }
+                ) as T
             }
             modelClass.isAssignableFrom(NotificationViewModel::class.java) -> {
                 NotificationViewModel(com.ajyra.amarhishab.data.local.NotificationRepository.getInstance(context)) as T
             }
+            modelClass.isAssignableFrom(NotificationCenterViewModel::class.java) -> {
+                NotificationCenterViewModel(appContext = context.applicationContext) as T
+            }
             modelClass.isAssignableFrom(SmartSpendingViewModel::class.java) -> {
                 SmartSpendingViewModel(
                     spendingPlannerManager = com.ajyra.amarhishab.data.local.SpendingPlannerManager.getInstance(context),
+                    financeRepository = financeRepository,
+                    sessionManager = sessionManager
+                ) as T
+            }
+            modelClass.isAssignableFrom(PeriodTransitionViewModel::class.java) -> {
+                PeriodTransitionViewModel(
+                    periodRepository = accountingPeriodRepository,
+                    sessionManager = sessionManager
+                ) as T
+            }
+            modelClass.isAssignableFrom(AccountManagementViewModel::class.java) -> {
+                AccountManagementViewModel(
+                    accountRepository = financialAccountRepository,
+                    debtRepository = debtRepository,
+                    financeRepository = financeRepository,
+                    sessionManager = sessionManager
+                ) as T
+            }
+            modelClass.isAssignableFrom(DebtViewModel::class.java) -> {
+                DebtViewModel(
+                    debtRepository = debtRepository,
                     financeRepository = financeRepository,
                     sessionManager = sessionManager
                 ) as T

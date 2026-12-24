@@ -150,6 +150,8 @@
     <string name="update_check_now">Check for Updates</string>
     <string name="update_download">Download Update</string>
     <string name="theme_mode_title">Choose Theme</string>
+    <string name="notification_center_title">Notification &amp; Automation Center</string>
+    <string name="notification_center_subtitle">Smart reminders, budgets &amp; quiet hours</string>
 
     <style name="Theme.AmarHishab" parent="android:Theme.DeviceDefault.NoActionBar"/>
     <style name="Theme.AmarHishab.Splash" parent="android:Theme.DeviceDefault.NoActionBar">

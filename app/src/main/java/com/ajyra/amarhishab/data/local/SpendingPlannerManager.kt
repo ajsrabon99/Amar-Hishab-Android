@@ -7,13 +7,18 @@ import com.ajyra.amarhishab.model.AppNotification
 import com.ajyra.amarhishab.model.CategorySpendingItem
 import com.ajyra.amarhishab.model.DailySpendingRecord
 import com.ajyra.amarhishab.model.DailySpendingStatus
+import com.ajyra.amarhishab.model.NotificationCategory
 import com.ajyra.amarhishab.model.NotificationType
 import com.ajyra.amarhishab.model.SmartSpendingSummary
+import com.ajyra.amarhishab.model.SyncStatus
 import com.ajyra.amarhishab.model.Transaction
 import com.ajyra.amarhishab.model.TransactionType
 import com.ajyra.amarhishab.model.Workspace
+import com.ajyra.amarhishab.notifications.NotificationDispatcher
+import com.ajyra.amarhishab.presentation.navigation.Screen
 import com.ajyra.amarhishab.utils.CurrencyFormatter
 import com.ajyra.amarhishab.utils.DateUtils
+import com.ajyra.amarhishab.utils.MoneyMath
 import java.util.Calendar
 
 class SpendingPlannerManager private constructor(private val context: Context) {
@@ -44,22 +49,24 @@ class SpendingPlannerManager private constructor(private val context: Context) {
 
     fun calculateSuggestedMonthlyLimit(allTransactions: List<Transaction>, workspace: Workspace): Double {
         val wsId = workspace.id
-        // Exclude transfers strictly, include only actual expense transactions in active workspace
+        // Exclude transfers, OPENING_BALANCE, and carry-forward rows strictly
         val expenseTxs = allTransactions.filter { tx ->
             tx.type == TransactionType.EXPENSE &&
+                    !tx.isCarryForward &&
+                    tx.syncStatus != SyncStatus.PENDING_DELETE &&
                     (tx.workspace.equals(wsId, ignoreCase = true) || tx.workspace.equals("ALL", ignoreCase = true)) &&
                     tx.toAccountCode == null
         }
         if (expenseTxs.isEmpty()) return 0.0
 
-        val monthMap = mutableMapOf<String, Double>()
+        val monthMap = mutableMapOf<String, Long>()
         for (tx in expenseTxs) {
             val ym = if (tx.date.length >= 7) tx.date.substring(0, 7) else ""
             if (ym.isNotEmpty()) {
-                monthMap[ym] = (monthMap[ym] ?: 0.0) + tx.amount
+                monthMap[ym] = MoneyMath.addPoisha(monthMap[ym] ?: 0L, MoneyMath.toPoisha(tx.amount))
             }
         }
-        val totalSpentAllMonths = expenseTxs.sumOf { it.amount }
+        val totalSpentAllMonths = MoneyMath.sumBdt(expenseTxs.map { it.amount })
         val monthCount = monthMap.size.coerceAtLeast(1)
         val avgMonthlyExpense = totalSpentAllMonths / monthCount
 
@@ -99,12 +106,14 @@ class SpendingPlannerManager private constructor(private val context: Context) {
     }
 
     /**
-     * Dynamically computes the full Smart Spending Summary from active transactions.
+     * Dynamically computes the full Smart Spending Summary from active-period expense transactions.
+     * Carry-forward and OPENING_BALANCE rows are never counted as income or expense.
      */
     fun computeSmartSpending(
         allTransactions: List<Transaction>,
         workspace: Workspace,
-        isBengali: Boolean
+        isBengali: Boolean,
+        activePeriodId: String? = null
     ): SmartSpendingSummary {
         val cal = Calendar.getInstance()
         val curYear = cal.get(Calendar.YEAR)
@@ -114,20 +123,32 @@ class SpendingPlannerManager private constructor(private val context: Context) {
         val curYearMonthPrefix = String.format("%04d-%02d", curYear, curMonth)
         val todayStr = DateUtils.todayDateString()
 
-        // 1. Filter strictly EXPENSE transactions for the current calendar month and active workspace
-        val monthExpenses = allTransactions.filter { tx ->
+        // 1. Filter strictly EXPENSE transactions for the active accounting period (or current calendar month fallback)
+        val periodExpenses = allTransactions.filter { tx ->
             tx.type == TransactionType.EXPENSE &&
+                    !tx.isCarryForward &&
+                    tx.syncStatus != SyncStatus.PENDING_DELETE &&
                     (tx.workspace.equals(workspace.id, ignoreCase = true) || tx.workspace.equals("ALL", ignoreCase = true)) &&
                     tx.toAccountCode == null &&
-                    tx.date.startsWith(curYearMonthPrefix)
+                    if (!activePeriodId.isNullOrBlank()) {
+                        tx.periodId == activePeriodId
+                    } else {
+                        tx.date.startsWith(curYearMonthPrefix)
+                    }
         }
 
         val isConfigured = isLimitConfigured(workspace)
         val monthlyLimit = getMonthlyLimit(workspace)
         val suggestedLimit = if (!isConfigured) calculateSuggestedMonthlyLimit(allTransactions, workspace) else 0.0
 
-        val totalSpent = monthExpenses.sumOf { it.amount }
-        val remainingBudget = if (isConfigured && monthlyLimit > 0.0) (monthlyLimit - totalSpent).coerceAtLeast(0.0) else 0.0
+        val totalSpentPoisha = MoneyMath.sumToPoisha(periodExpenses.map { it.amount })
+        val totalSpent = MoneyMath.toBdt(totalSpentPoisha)
+        val limitPoisha = MoneyMath.toPoisha(monthlyLimit)
+        val remainingBudget = if (isConfigured && limitPoisha > 0L) {
+            MoneyMath.toBdt(maxOf(0L, MoneyMath.subtractPoisha(limitPoisha, totalSpentPoisha)))
+        } else {
+            0.0
+        }
         val percentageUsed = if (isConfigured && monthlyLimit > 0.0) ((totalSpent / monthlyLimit) * 100.0).coerceIn(0.0, 100.0) else 0.0
 
         // Remaining days including today
@@ -141,8 +162,7 @@ class SpendingPlannerManager private constructor(private val context: Context) {
         }
 
         // 2. Today's actual expense
-        val todayExpenses = monthExpenses.filter { it.date == todayStr }
-        val todayActualSpending = todayExpenses.sumOf { it.amount }
+        val todayActualSpending = MoneyMath.sumBdt(periodExpenses.filter { it.date == todayStr }.map { it.amount })
         val todayDifference = if (isConfigured && recommendedDailySpending > 0.0) todayActualSpending - recommendedDailySpending else 0.0
 
         // 3. Status determination with centralized thresholds (only if configured)
@@ -160,12 +180,13 @@ class SpendingPlannerManager private constructor(private val context: Context) {
         }
 
         // 5. Category Breakdown
-        val categoryTotals = mutableMapOf<String, Double>()
-        monthExpenses.forEach { tx ->
+        val categoryTotals = mutableMapOf<String, Long>()
+        periodExpenses.forEach { tx ->
             val cat = tx.category.trim()
-            categoryTotals[cat] = (categoryTotals[cat] ?: 0.0) + tx.amount
+            categoryTotals[cat] = MoneyMath.addPoisha(categoryTotals[cat] ?: 0L, MoneyMath.toPoisha(tx.amount))
         }
-        val categoryBreakdown = categoryTotals.map { (cat, amt) ->
+        val categoryBreakdown = categoryTotals.map { (cat, amtPoisha) ->
+            val amt = MoneyMath.toBdt(amtPoisha)
             val pct = if (totalSpent > 0.0) (amt / totalSpent) * 100.0 else 0.0
             CategorySpendingItem(category = cat, amount = amt, percentage = pct)
         }.sortedByDescending { it.amount }
@@ -177,7 +198,7 @@ class SpendingPlannerManager private constructor(private val context: Context) {
         val startDay = (currentDayOfMonth - 6).coerceAtLeast(1)
         for (day in currentDayOfMonth downTo startDay) {
             val dateStr = String.format("%04d-%02d-%02d", curYear, curMonth, day)
-            val dayExpenses = monthExpenses.filter { it.date == dateStr }.sumOf { it.amount }
+            val dayExpenses = MoneyMath.sumBdt(periodExpenses.filter { it.date == dateStr }.map { it.amount })
             val dayStatus = when {
                 !isConfigured || monthlyLimit <= 0.0 -> DailySpendingStatus.NORMAL
                 recommendedDailySpending <= 0.0 && dayExpenses > 0.0 -> DailySpendingStatus.RED_ALERT
@@ -283,10 +304,16 @@ class SpendingPlannerManager private constructor(private val context: Context) {
             messageBn = msgBn,
             timestamp = System.currentTimeMillis(),
             type = NotificationType.EXPENSE_REMINDER,
-            isRead = false
+            isRead = false,
+            actionUrl = Screen.SmartSpending.route,
+            category = NotificationCategory.MONTHLY_BUDGET_ALERT,
+            workspace = workspace.id,
+            dedupKey = "smart_spending_daily_${workspace.id}_$todayStr",
+            redactedSummaryEn = "Daily spending limit update",
+            redactedSummaryBn = "দৈনিক ব্যয় সীমা সতর্কতা"
         )
 
-        notificationRepo.addNotification(notification, showSystemNotification = true)
+        NotificationDispatcher.dispatch(context, notification, cooldownMillis = 12L * 3600_000L)
         prefs.edit().putString(lastAlertKey, todayStr).apply()
     }
 

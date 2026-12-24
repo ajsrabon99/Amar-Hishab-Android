@@ -4,10 +4,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,52 +34,64 @@ import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Today
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ajyra.amarhishab.data.local.CategoryManager
 import com.ajyra.amarhishab.model.DailySpendingStatus
+import com.ajyra.amarhishab.presentation.components.AmarInfoBanner
+import com.ajyra.amarhishab.presentation.components.AmarSectionHeader
+import com.ajyra.amarhishab.presentation.components.AmarStatusBadge
+import com.ajyra.amarhishab.presentation.components.AmarSwitch
 import com.ajyra.amarhishab.presentation.viewmodel.SmartSpendingViewModel
-import com.ajyra.amarhishab.ui.theme.EmeraldPrimary
-import com.ajyra.amarhishab.ui.theme.ExpenseRed
-import com.ajyra.amarhishab.ui.theme.IncomeGreen
+import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
+import com.ajyra.amarhishab.ui.theme.AmarRadius
+import com.ajyra.amarhishab.ui.theme.AmarSpacing
+import com.ajyra.amarhishab.ui.theme.AmarTheme
+import com.ajyra.amarhishab.ui.theme.tabular
 import com.ajyra.amarhishab.utils.CurrencyFormatter
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SmartSpendingScreen(
     viewModel: SmartSpendingViewModel,
@@ -85,14 +101,27 @@ fun SmartSpendingScreen(
     val context = LocalContext.current
     val categoryManager = remember { CategoryManager.getInstance(context) }
     val summary by viewModel.summary.collectAsState()
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var showEditLimitDialog by remember { mutableStateOf(false) }
     var limitInput by remember { mutableStateOf("") }
+    var isSavingLimit by remember { mutableStateOf(false) }
+
+    val colors = AmarTheme.colors
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.surfaceCard,
+        unfocusedContainerColor = colors.surfaceCard,
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = colors.borderSubtle,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary
+    )
 
     val statusColor = when (summary.todayStatus) {
-        DailySpendingStatus.NORMAL -> IncomeGreen
-        DailySpendingStatus.ORANGE_WARNING -> Color(0xFFEA580C)
-        DailySpendingStatus.RED_ALERT -> ExpenseRed
+        DailySpendingStatus.NORMAL -> colors.positive
+        DailySpendingStatus.ORANGE_WARNING -> colors.warning
+        DailySpendingStatus.RED_ALERT -> colors.negative
     }
 
     val statusTitle = when (summary.todayStatus) {
@@ -117,48 +146,55 @@ fun SmartSpendingScreen(
     }
 
     Scaffold(
+        containerColor = colors.surfaceCanvas,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (isBengali) "স্মার্ট ব্যয় পরিকল্পনাকারী" else "Smart Spending Planner",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (isBengali) "স্মার্ট ব্যয় পরিকল্পনাকারী" else "Smart Spending Planner",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onNavigateBack,
+                            modifier = Modifier.testTag("smart_spending_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = colors.textPrimary
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                limitInput = if (summary.monthlyLimit % 1.0 == 0.0)
+                                    summary.monthlyLimit.toLong().toString()
+                                else
+                                    summary.monthlyLimit.toString()
+                                showEditLimitDialog = true
+                            },
+                            modifier = Modifier.testTag("smart_spending_edit_limit_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = if (isBengali) "বাজেট পরিবর্তন" else "Edit Limit",
+                                tint = colors.primary
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = colors.surfaceCard
                     )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.testTag("smart_spending_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            limitInput = if (summary.monthlyLimit % 1.0 == 0.0)
-                                summary.monthlyLimit.toLong().toString()
-                            else
-                                summary.monthlyLimit.toString()
-                            showEditLimitDialog = true
-                        },
-                        modifier = Modifier.testTag("smart_spending_edit_limit_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = if (isBengali) "বাজেট পরিবর্তন" else "Edit Limit",
-                            tint = EmeraldPrimary
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
                 )
-            )
+                HorizontalDivider(thickness = AmarBorderWidth.hairline, color = colors.borderSubtle)
+            }
         }
     ) { innerPadding ->
         LazyColumn(
@@ -166,41 +202,41 @@ fun SmartSpendingScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .testTag("smart_spending_scroll_view"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = AmarSpacing.screenHorizontal, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // A. Monthly Overview Card
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp)
+                            .padding(18.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Box(
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(38.dp)
                                         .clip(CircleShape)
-                                        .background(EmeraldPrimary.copy(alpha = 0.12f)),
+                                        .background(colors.primarySubtle),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.CalendarMonth,
                                         contentDescription = null,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -208,97 +244,167 @@ fun SmartSpendingScreen(
                                     Text(
                                         text = if (isBengali) "মাসিক ব্যয়ের চিত্র" else "Monthly Spending Overview",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
                                     )
                                     Text(
                                         text = if (isBengali)
                                             "চলতি মাসে বাকি আছে ${CurrencyFormatter.toBengaliDigits(summary.remainingDays.toString())} দিন"
                                         else
                                             "${summary.remainingDays} days remaining this month",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        color = colors.textSecondary
                                     )
                                 }
                             }
 
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = if (summary.workspace.equals("BUSINESS", true))
-                                        (if (isBengali) "ব্যবসা" else "Business")
-                                    else
-                                        (if (isBengali) "ব্যক্তিগত" else "Personal"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
+                            Spacer(modifier = Modifier.width(8.dp))
 
-                        Spacer(modifier = Modifier.height(18.dp))
-
-                        // Stats Grid (3 columns)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    text = if (isBengali) "নির্ধারিত বাজেট" else "Monthly Limit",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = if (summary.isConfigured && summary.monthlyLimit > 0.0)
-                                        CurrencyFormatter.format(summary.monthlyLimit, isBengali)
-                                    else
-                                        (if (isBengali) "নির্ধারিত নয়" else "Not Set"),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (summary.isConfigured && summary.monthlyLimit > 0.0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = if (isBengali) "মোট ব্যয়" else "Total Spent",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = CurrencyFormatter.format(summary.totalSpent, isBengali),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ExpenseRed
-                                )
-                            }
-
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = if (isBengali) "অবশিষ্ট বাজেট" else "Remaining",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = if (summary.isConfigured && summary.monthlyLimit > 0.0)
-                                        CurrencyFormatter.format(summary.remainingBudget, isBengali)
-                                    else
-                                        "—",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (summary.isConfigured && summary.remainingBudget > 0) IncomeGreen else ExpenseRed
-                                )
-                            }
+                            AmarStatusBadge(
+                                text = if (summary.workspace.equals("BUSINESS", true))
+                                    (if (isBengali) "ব্যবসা" else "Business")
+                                else
+                                    (if (isBengali) "ব্যক্তিগত" else "Personal"),
+                                accentColor = if (summary.workspace.equals("BUSINESS", true)) colors.workspaceBusiness else colors.workspacePersonal
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Progress Bar with percentage label
+                        // Stats Grid (adaptive for narrow widths and large font scales)
+                        val fontScale = LocalDensity.current.fontScale
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val useCompactStack = maxWidth < 330.dp || fontScale >= 1.3f
+                            val limitValColor = if (summary.isConfigured && summary.monthlyLimit > 0.0) colors.textPrimary else colors.textTertiary
+                            val limitText = if (summary.isConfigured && summary.monthlyLimit > 0.0)
+                                CurrencyFormatter.format(summary.monthlyLimit, isBengali)
+                            else
+                                (if (isBengali) "নির্ধারিত নয়" else "Not Set")
+                            val remainingText = if (summary.isConfigured && summary.monthlyLimit > 0.0)
+                                CurrencyFormatter.format(summary.remainingBudget, isBengali)
+                            else
+                                "—"
+                            val remainingColor = if (summary.isConfigured && summary.remainingBudget > 0) colors.positive else colors.negative
+
+                            if (useCompactStack) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isBengali) "নির্ধারিত বাজেট" else "Monthly Limit",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textSecondary
+                                            )
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Text(
+                                                text = limitText,
+                                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                                fontWeight = FontWeight.Bold,
+                                                color = limitValColor,
+                                                softWrap = false
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = if (isBengali) "মোট ব্যয়" else "Total Spent",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textSecondary
+                                            )
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Text(
+                                                text = CurrencyFormatter.format(summary.totalSpent, isBengali),
+                                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                                fontWeight = FontWeight.Bold,
+                                                color = colors.negative,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isBengali) "অবশিষ্ট বাজেট" else "Remaining",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = remainingText,
+                                            style = MaterialTheme.typography.titleMedium.tabular(),
+                                            fontWeight = FontWeight.Bold,
+                                            color = remainingColor,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isBengali) "নির্ধারিত বাজেট" else "Monthly Limit",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 2
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = limitText,
+                                            style = MaterialTheme.typography.titleMedium.tabular(),
+                                            fontWeight = FontWeight.Bold,
+                                            color = limitValColor,
+                                            softWrap = false
+                                        )
+                                    }
+
+                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = if (isBengali) "মোট ব্যয়" else "Total Spent",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 2
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = CurrencyFormatter.format(summary.totalSpent, isBengali),
+                                            style = MaterialTheme.typography.titleMedium.tabular(),
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.negative,
+                                            softWrap = false
+                                        )
+                                    }
+
+                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = if (isBengali) "অবশিষ্ট বাজেট" else "Remaining",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 2
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = remainingText,
+                                            style = MaterialTheme.typography.titleMedium.tabular(),
+                                            fontWeight = FontWeight.Bold,
+                                            color = remainingColor,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
                         val pctFormatted = String.format("%.1f", summary.percentageUsed)
                         val displayPct = if (isBengali) CurrencyFormatter.toBengaliDigits(pctFormatted) else pctFormatted
                         Row(
@@ -308,13 +414,13 @@ fun SmartSpendingScreen(
                             Text(
                                 text = if (isBengali) "বাজেটের ব্যবহার" else "Budget Consumed",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.textSecondary
                             )
                             Text(
                                 text = if (summary.isConfigured && summary.monthlyLimit > 0.0) "$displayPct%" else "—",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 fontWeight = FontWeight.Bold,
-                                color = if (summary.percentageUsed >= 90) ExpenseRed else EmeraldPrimary
+                                color = if (summary.percentageUsed >= 90) colors.negative else colors.primary
                             )
                         }
 
@@ -327,11 +433,11 @@ fun SmartSpendingScreen(
                                 .height(8.dp)
                                 .clip(CircleShape),
                             color = when {
-                                summary.percentageUsed >= 90.0 -> ExpenseRed
-                                summary.percentageUsed >= 75.0 -> Color(0xFFEA580C)
-                                else -> EmeraldPrimary
+                                summary.percentageUsed >= 90.0 -> colors.negative
+                                summary.percentageUsed >= 75.0 -> colors.warning
+                                else -> colors.primary
                             },
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            trackColor = colors.surfaceSubtle
                         )
                     }
                 }
@@ -342,28 +448,29 @@ fun SmartSpendingScreen(
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = EmeraldPrimary.copy(alpha = 0.08f)),
-                        border = BorderStroke(1.2.dp, EmeraldPrimary.copy(alpha = 0.35f))
+                        shape = RoundedCornerShape(AmarRadius.lg),
+                        colors = CardDefaults.cardColors(containerColor = colors.primarySubtle),
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.primary.copy(alpha = 0.35f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(18.dp)
+                                .padding(16.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(EmeraldPrimary.copy(alpha = 0.15f)),
+                                        .background(colors.primary.copy(alpha = 0.16f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Lightbulb,
                                         contentDescription = null,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -372,7 +479,7 @@ fun SmartSpendingScreen(
                                         text = if (isBengali) "বাজেট নির্ধারণ করুন" else "Set Monthly Budget",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = colors.textPrimary
                                     )
                                     Text(
                                         text = if (summary.suggestedLimit > 0.0) {
@@ -383,26 +490,34 @@ fun SmartSpendingScreen(
                                         } else {
                                             if (isBengali) "দৈনিক বাজেট ও সতর্কতার জন্য মাসিক সীমা সেট করুন" else "Set a limit to enable daily budget tracking & alerts"
                                         },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        color = colors.textSecondary
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.height(14.dp))
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (summary.suggestedLimit > 0.0) {
                                     Button(
                                         onClick = {
                                             viewModel.setMonthlyLimit(summary.suggestedLimit)
                                         },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                        shape = RoundedCornerShape(12.dp)
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
+                                        shape = RoundedCornerShape(AmarRadius.md)
                                     ) {
-                                        Text(if (isBengali) "প্রস্তাবিত বাজেট গ্রহণ" else "Accept Suggestion", fontSize = 13.sp)
+                                        Text(
+                                            text = if (isBengali) "প্রস্তাবিত বাজেট গ্রহণ" else "Accept Suggestion",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                                 OutlinedButton(
@@ -410,10 +525,19 @@ fun SmartSpendingScreen(
                                         limitInput = if (summary.suggestedLimit > 0.0) summary.suggestedLimit.toInt().toString() else ""
                                         showEditLimitDialog = true
                                     },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    border = BorderStroke(AmarBorderWidth.hairline, colors.primary.copy(alpha = 0.5f))
                                 ) {
-                                    Text(if (isBengali) "বাজেট লিখুন" else "Set Custom Limit", fontSize = 13.sp)
+                                    Text(
+                                        text = if (isBengali) "বাজেট লিখুন" else "Set Custom Limit",
+                                        fontSize = 13.sp,
+                                        color = colors.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }
@@ -425,34 +549,34 @@ fun SmartSpendingScreen(
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, statusColor.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp)
+                            .padding(18.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(statusColor.copy(alpha = 0.15f)),
+                                        .background(statusColor.copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Today,
                                         contentDescription = null,
                                         tint = statusColor,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -460,78 +584,73 @@ fun SmartSpendingScreen(
                                     Text(
                                         text = if (isBengali) "দৈনিক বাজেট ও গতি" else "Daily Budget & Pace",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary
                                     )
                                     Text(
                                         text = if (isBengali) "আজকের প্রস্তাবিত ব্যয়" else "Calculated for Today",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = colors.textSecondary
                                     )
                                 }
                             }
 
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = statusColor.copy(alpha = 0.18f)
-                            ) {
-                                Text(
-                                    text = if (isBengali) summary.todayStatus.labelBn else summary.todayStatus.labelEn,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = statusColor,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            AmarStatusBadge(
+                                text = if (isBengali) summary.todayStatus.labelBn else summary.todayStatus.labelEn,
+                                accentColor = statusColor
+                            )
                         }
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
 
-                        // Recommended vs Actual Today
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (isBengali) "প্রস্তাবিত দৈনিক" else "Recommended Today",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = CurrencyFormatter.format(summary.recommendedDailySpending, isBengali),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = EmeraldPrimary
+                                    style = MaterialTheme.typography.titleLarge.tabular(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.primary,
+                                    softWrap = false
                                 )
                             }
 
-                            Column(horizontalAlignment = Alignment.End) {
+                            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                                 Text(
                                     text = if (isBengali) "আজকের প্রকৃত ব্যয়" else "Actual Spent Today",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = CurrencyFormatter.format(summary.todayActualSpending, isBengali),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = statusColor
+                                    style = MaterialTheme.typography.titleLarge.tabular(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor,
+                                    softWrap = false
                                 )
                             }
                         }
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        // Professional Alert Message Box
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = statusColor.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.25f))
+                            shape = RoundedCornerShape(AmarRadius.md),
+                            color = statusColor.copy(alpha = if (colors.isDark) 0.13f else 0.08f),
+                            border = BorderStroke(AmarBorderWidth.hairline, statusColor.copy(alpha = 0.28f))
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
+                            Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
                                     text = statusTitle,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -542,7 +661,7 @@ fun SmartSpendingScreen(
                                 Text(
                                     text = statusSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                             }
                         }
@@ -553,41 +672,12 @@ fun SmartSpendingScreen(
             // C. Data-Driven Financial Insight Card
             summary.financialInsight?.let { insightText ->
                 item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Lightbulb,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = if (isBengali) "আর্থিক পর্যবেক্ষণ ও টিপস" else "Financial Observation",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = insightText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
+                    AmarInfoBanner(
+                        title = if (isBengali) "আর্থিক পর্যবেক্ষণ ও টিপস" else "Financial Observation",
+                        message = insightText,
+                        icon = Icons.Default.Lightbulb,
+                        accentColor = colors.primary
+                    )
                 }
             }
 
@@ -597,9 +687,10 @@ fun SmartSpendingScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("smart_spending_carry_forward_card"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -616,14 +707,14 @@ fun SmartSpendingScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(EmeraldPrimary.copy(alpha = 0.12f)),
+                                    .background(colors.primarySubtle),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Payments,
                                     contentDescription = null,
-                                    tint = EmeraldPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
@@ -632,7 +723,7 @@ fun SmartSpendingScreen(
                                     text = if (isBengali) "পরবর্তী মাসে স্বয়ংক্রিয়ভাবে বজায় রাখুন" else "Carry forward to next month",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = colors.textPrimary
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
@@ -641,15 +732,14 @@ fun SmartSpendingScreen(
                                     else
                                         "Automatically renew this monthly limit at the start of every month",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                             }
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
+                        AmarSwitch(
                             checked = summary.isRecurringLimit,
-                            onCheckedChange = { viewModel.toggleRecurringLimit(it) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = EmeraldPrimary)
+                            onCheckedChange = { viewModel.toggleRecurringLimit(it) }
                         )
                     }
                 }
@@ -657,10 +747,8 @@ fun SmartSpendingScreen(
 
             // E. Category Breakdown Section
             item {
-                Text(
-                    text = if (isBengali) "খাতভিত্তিক ব্যয়ের বিভাজন" else "Category Spending Breakdown",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                AmarSectionHeader(
+                    title = if (isBengali) "খাতভিত্তিক ব্যয়ের বিভাজন" else "Category Spending Breakdown"
                 )
             }
 
@@ -668,8 +756,10 @@ fun SmartSpendingScreen(
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        shape = RoundedCornerShape(AmarRadius.lg),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -680,7 +770,7 @@ fun SmartSpendingScreen(
                             Text(
                                 text = if (isBengali) "চলতি মাসে কোনো ব্যয়ের তথ্য নেই" else "No expenses recorded this month",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.textSecondary
                             )
                         }
                     }
@@ -693,9 +783,10 @@ fun SmartSpendingScreen(
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                        shape = RoundedCornerShape(AmarRadius.md),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
@@ -706,13 +797,19 @@ fun SmartSpendingScreen(
                                 Text(
                                     text = displayName,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "${CurrencyFormatter.format(catItem.amount, isBengali)} ($displayPct%)",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.tabular(),
                                     fontWeight = FontWeight.Bold,
-                                    color = ExpenseRed
+                                    color = colors.negative,
+                                    softWrap = false
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
@@ -722,49 +819,49 @@ fun SmartSpendingScreen(
                                     .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(CircleShape),
-                                color = ExpenseRed,
-                                trackColor = ExpenseRed.copy(alpha = 0.15f)
+                                color = colors.negative,
+                                trackColor = colors.negativeSubtle
                             )
                         }
                     }
                 }
             }
 
-            // E. Daily Spending History Section
+            // F. Daily Spending History Section
             item {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = if (isBengali) "সাম্প্রতিক দিনের ব্যয়ের ইতিহাস" else "Daily Spending History",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                Spacer(modifier = Modifier.height(4.dp))
+                AmarSectionHeader(
+                    title = if (isBengali) "সাম্প্রতিক দিনের ব্যয়ের ইতিহাস" else "Daily Spending History"
                 )
             }
 
             items(summary.dailyHistory) { record ->
                 val dayColor = when (record.status) {
-                    DailySpendingStatus.NORMAL -> IncomeGreen
-                    DailySpendingStatus.ORANGE_WARNING -> Color(0xFFEA580C)
-                    DailySpendingStatus.RED_ALERT -> ExpenseRed
+                    DailySpendingStatus.NORMAL -> colors.positive
+                    DailySpendingStatus.ORANGE_WARNING -> colors.warning
+                    DailySpendingStatus.RED_ALERT -> colors.negative
                 }
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+                    shape = RoundedCornerShape(AmarRadius.md),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = record.date,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
+                                style = MaterialTheme.typography.bodyMedium.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
@@ -772,17 +869,18 @@ fun SmartSpendingScreen(
                                     "প্রস্তাবিত: ${CurrencyFormatter.format(record.recommendedAmount, true)}"
                                 else
                                     "Budget: ${CurrencyFormatter.format(record.recommendedAmount, false)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = colors.textSecondary
                             )
                         }
-
+                        Spacer(modifier = Modifier.width(8.dp))
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = CurrencyFormatter.format(record.actualAmount, isBengali),
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleSmall.tabular(),
                                 fontWeight = FontWeight.Bold,
-                                color = dayColor
+                                color = dayColor,
+                                softWrap = false
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             val diffText = if (record.difference <= 0.0) {
@@ -793,9 +891,10 @@ fun SmartSpendingScreen(
                             }
                             Text(
                                 text = diffText,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.tabular(),
                                 color = dayColor,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                softWrap = false
                             )
                         }
                     }
@@ -815,10 +914,13 @@ fun SmartSpendingScreen(
 
         AlertDialog(
             onDismissRequest = { showEditLimitDialog = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "মাসিক ব্যয় বাজেট নির্ধারণ" else "Set Monthly Spending Limit",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -829,7 +931,7 @@ fun SmartSpendingScreen(
                         else
                             "Specify your monthly spending limit. Amar Hishab will dynamically compute your daily recommended budget.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colors.textSecondary
                     )
 
                     OutlinedTextField(
@@ -839,15 +941,25 @@ fun SmartSpendingScreen(
                             inputError = null
                         },
                         label = { Text(if (isBengali) "মাসিক বাজেট (টাকা)" else "Monthly Limit (৳)") },
-                        leadingIcon = { Text("৳", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp)) },
+                        leadingIcon = {
+                            Text(
+                                "৳",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                                modifier = Modifier.padding(start = 12.dp)
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         isError = inputError != null,
-                        supportingText = inputError?.let { { Text(it, color = ExpenseRed) } },
+                        supportingText = inputError?.let { { Text(it, color = colors.negative) } },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("monthly_limit_input_field"),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(AmarRadius.md),
+                        colors = fieldColors
                     )
 
                     Row(
@@ -858,13 +970,13 @@ fun SmartSpendingScreen(
                         Text(
                             text = if (isBengali) "পরবর্তী মাসে স্বয়ংক্রিয়ভাবে বজায় রাখুন" else "Carry forward to next month",
                             style = MaterialTheme.typography.bodySmall,
+                            color = colors.textPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Switch(
+                        AmarSwitch(
                             checked = recurringEnabled,
-                            onCheckedChange = { recurringEnabled = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = EmeraldPrimary)
+                            onCheckedChange = { recurringEnabled = it }
                         )
                     }
                 }
@@ -872,24 +984,39 @@ fun SmartSpendingScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val num = limitInput.toDoubleOrNull()
-                        if (num == null || num <= 0.0) {
+                        if (isSavingLimit) return@Button
+                        val num = limitInput.trim().toDoubleOrNull()
+                        if (num == null || !num.isFinite() || num <= 0.0) {
                             inputError = if (isBengali) "অনুগ্রহ করে শূন্যের বেশি সঠিক পরিমাণ টাকা দিন" else "Please enter a valid amount greater than zero"
                             return@Button
                         }
-                        viewModel.setMonthlyLimit(num)
-                        viewModel.toggleRecurringLimit(recurringEnabled)
+                        isSavingLimit = true
+                        val validatedLimit = num
+                        val validatedRecurring = recurringEnabled
                         showEditLimitDialog = false
+                        viewModel.setMonthlyLimit(validatedLimit)
+                        viewModel.toggleRecurringLimit(validatedRecurring)
+                        isSavingLimit = false
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (isBengali) "মাসিক ব্যয় বাজেট সংরক্ষিত হয়েছে" else "Monthly spending limit saved"
+                            )
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    enabled = !isSavingLimit,
+                    shape = RoundedCornerShape(AmarRadius.md),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
                     modifier = Modifier.testTag("save_monthly_limit_button")
                 ) {
-                    Text(if (isBengali) "সংরক্ষণ করুন" else "Save")
+                    Text(if (isBengali) "সংরক্ষণ করুন" else "Save", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditLimitDialog = false }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                TextButton(
+                    onClick = { showEditLimitDialog = false },
+                    modifier = Modifier.testTag("cancel_monthly_limit_button")
+                ) {
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
             }
         )

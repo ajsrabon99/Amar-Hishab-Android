@@ -22,22 +22,52 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import com.ajyra.amarhishab.data.local.EncryptedSessionManager
+import com.ajyra.amarhishab.notifications.ExpenseReminderScheduler
+import com.ajyra.amarhishab.notifications.NotificationDispatcher
+import com.ajyra.amarhishab.notifications.NotificationScheduler
 import com.ajyra.amarhishab.presentation.navigation.AppNavigation
+import com.ajyra.amarhishab.presentation.navigation.Screen
 import com.ajyra.amarhishab.presentation.screens.AnimatedSplashScreen
 import com.ajyra.amarhishab.presentation.screens.AppLockScreen
 import com.ajyra.amarhishab.ui.theme.AmarHishabTheme
 import com.ajyra.amarhishab.utils.BiometricHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
+
+    private val deepLinkRequestFlow = MutableStateFlow<Pair<Int, String>?>(null)
+    private var deepLinkSequence = 0
+
+    private fun extractDestinationRoute(intent: Intent?): String? {
+        val dest = intent?.getStringExtra(ExpenseReminderScheduler.EXTRA_DESTINATION)
+        val dataStr = intent?.data?.toString() ?: ""
+        return when {
+            dest == "notification_center" || dataStr.contains("notification_center") -> "notification_center"
+            dest == Screen.Notifications.route || dataStr.contains("notifications") -> Screen.Notifications.route
+            dest == Screen.SmartSpending.route -> Screen.SmartSpending.route
+            dest == Screen.SavingsGoals.route -> Screen.SavingsGoals.route
+            dest == Screen.DebtDashboard.route || (dest != null && dest.startsWith("debt_detail/")) -> dest
+            dest == Screen.Account.route -> Screen.Account.route
+            dest == Screen.Transactions.route -> Screen.Transactions.route
+            dest != null && dest.startsWith("add_transaction/") -> dest
+            dest == "settings" || dataStr.contains("settings") -> Screen.Settings.route
+            else -> null
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         com.ajyra.amarhishab.analytics.AnalyticsManager.initialize(applicationContext)
-        com.ajyra.amarhishab.presentation.components.AdMobManager.initialize(applicationContext)
         val sessionManager = EncryptedSessionManager.getInstance(applicationContext)
+        extractDestinationRoute(intent)?.let { route ->
+            deepLinkRequestFlow.value = (++deepLinkSequence) to route
+        }
 
         setContent {
             val themeMode by sessionManager.themeMode.collectAsState()
@@ -47,22 +77,18 @@ class MainActivity : FragmentActivity() {
             var isSplashFinished by remember { mutableStateOf(false) }
             val isAppLockEnabled = remember { sessionManager.isAppLockEnabled() }
             var isUnlocked by remember { mutableStateOf(!isAppLockEnabled) }
+            val deepLinkRequest by deepLinkRequestFlow.collectAsState()
 
             // Android 13+ Notification Permission Launcher
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { isGranted ->
                 sessionManager.setNotificationsEnabled(isGranted)
+                ExpenseReminderScheduler.syncSchedule(applicationContext)
                 if (isGranted) {
                     com.ajyra.amarhishab.data.local.NotificationRepository.getInstance(applicationContext)
                         .triggerFirstLaunchWelcomeNotificationOnce()
                 }
-            }
-
-            var pendingRoute by remember {
-                val dest = intent?.getStringExtra("destination")
-                val dataStr = intent?.data?.toString() ?: ""
-                mutableStateOf(if (dest == "settings" || dataStr.contains("settings")) com.ajyra.amarhishab.presentation.navigation.Screen.Settings.route else null)
             }
 
             LaunchedEffect(Unit) {
@@ -77,16 +103,15 @@ class MainActivity : FragmentActivity() {
                         } catch (e: Exception) {
                             Log.e("MainActivity", "Failed to launch notification permission request", e)
                         }
-                    } else {
-                        sessionManager.setNotificationsEnabled(true)
+                    } else if (sessionManager.areNotificationsEnabled()) {
                         com.ajyra.amarhishab.data.local.NotificationRepository.getInstance(applicationContext)
                             .triggerFirstLaunchWelcomeNotificationOnce()
                     }
-                } else {
-                    sessionManager.setNotificationsEnabled(true)
+                } else if (sessionManager.areNotificationsEnabled()) {
                     com.ajyra.amarhishab.data.local.NotificationRepository.getInstance(applicationContext)
                         .triggerFirstLaunchWelcomeNotificationOnce()
                 }
+                ExpenseReminderScheduler.syncSchedule(applicationContext)
                 // Schedule/prompt official Telegram community notification once for user
                 com.ajyra.amarhishab.data.local.NotificationRepository.getInstance(applicationContext)
                     .triggerTelegramCommunityNotificationOnce()
@@ -140,7 +165,13 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                             else -> {
-                                AppNavigation(initialDestination = pendingRoute)
+                                AppNavigation(
+                                    initialDestination = deepLinkRequest?.second,
+                                    deepLinkTrigger = deepLinkRequest?.first ?: 0,
+                                    onDeepLinkHandled = {
+                                        deepLinkRequestFlow.value = null
+                                    }
+                                )
                             }
                         }
                     }
@@ -149,8 +180,19 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        NotificationScheduler.syncAll(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { NotificationDispatcher.flushDeferredIfOutsideQuietHours(applicationContext) }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        extractDestinationRoute(intent)?.let { route ->
+            deepLinkRequestFlow.value = (++deepLinkSequence) to route
+        }
     }
 }

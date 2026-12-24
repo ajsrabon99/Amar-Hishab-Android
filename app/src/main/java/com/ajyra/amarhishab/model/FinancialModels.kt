@@ -3,11 +3,21 @@ package com.ajyra.amarhishab.model
 enum class TransactionType(val value: String) {
     INCOME("income"),
     EXPENSE("expense"),
-    TRANSFER("transfer");
+    TRANSFER("transfer"),
+    OPENING_BALANCE("opening_balance"),
+    UNKNOWN("unknown");
 
     companion object {
+        fun fromStringOrNull(value: String?): TransactionType? {
+            if (value.isNullOrBlank()) return null
+            val trimmed = value.trim()
+            return entries.firstOrNull {
+                it != UNKNOWN && (it.value.equals(trimmed, ignoreCase = true) || it.name.equals(trimmed, ignoreCase = true))
+            }
+        }
+
         fun fromString(value: String): TransactionType {
-            return entries.firstOrNull { it.value.equals(value, ignoreCase = true) } ?: EXPENSE
+            return fromStringOrNull(value) ?: UNKNOWN
         }
     }
 }
@@ -27,8 +37,16 @@ enum class AccountType(
     val displayNameBn: String get() = nameBn
 
     companion object {
+        fun fromCodeOrNull(code: String?): AccountType? {
+            if (code.isNullOrBlank()) return null
+            val trimmed = code.trim()
+            return entries.firstOrNull {
+                it.code.equals(trimmed, ignoreCase = true) || it.name.equals(trimmed, ignoreCase = true)
+            }
+        }
+
         fun fromCode(code: String): AccountType {
-            return entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: CASH
+            return fromCodeOrNull(code) ?: CASH
         }
     }
 }
@@ -49,7 +67,18 @@ enum class SyncStatus {
     PENDING_CREATE,
     PENDING_UPDATE,
     PENDING_DELETE,
-    FAILED
+    FAILED,
+    LOCAL_ONLY;
+
+    companion object {
+        fun fromStringOrNull(value: String?): SyncStatus? {
+            if (value.isNullOrBlank()) return null
+            val trimmed = value.trim()
+            return entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+        }
+
+        fun fromString(value: String?): SyncStatus = fromStringOrNull(value) ?: SYNCED
+    }
 }
 
 data class Transaction(
@@ -65,7 +94,10 @@ data class Transaction(
     val isSynced: Boolean = true,
     val syncStatus: SyncStatus = SyncStatus.SYNCED,
     val note: String = "",
-    val workspace: String = "PERSONAL"
+    val workspace: String = "PERSONAL",
+    val periodId: String = "",
+    val isCarryForward: Boolean = false,
+    val sourcePeriodId: String? = null
 ) {
     constructor(
         id: String,
@@ -128,7 +160,15 @@ data class FinancialSummary(
     val totalIncome: Double = 0.0,
     val totalExpense: Double = 0.0,
     val totalSaved: Double = 0.0,
-    val savingsRate: Double = 0.0
+    val savingsRate: Double = 0.0,
+    val openingBalance: Double = 0.0,
+    val actualWalletTotal: Double = 0.0,
+    val activePeriodId: String = "",
+    val activePeriodLabel: String = "",
+    val isMultiMonthContinued: Boolean = false,
+    val carryForwardVariance: Double = 0.0,
+    val accountBalances: List<AccountBalanceSummary> = emptyList(),
+    val debtOverview: DebtOverviewSummary = DebtOverviewSummary()
 )
 
 data class MonthlyReport(
@@ -141,10 +181,18 @@ data class MonthlyReport(
     val paymentMethodBreakdown: List<AccountExpense>,
     val transactionCount: Int = 0,
     val incomeBreakdown: List<CategoryExpense> = emptyList(),
-    val periodLabel: String = ""
+    val periodLabel: String = "",
+    val openingBalance: Double = 0.0,
+    val periodId: String = ""
 ) {
     val savingsRate: Double
         get() = if (income > 0.0) (saved / income) * 100.0 else 0.0
+
+    val availableBalance: Double
+        get() = com.ajyra.amarhishab.utils.MoneyMath.subtractBdt(
+            com.ajyra.amarhishab.utils.MoneyMath.addBdt(openingBalance, income),
+            expense
+        )
 }
 
 data class MonthlyComparison(

@@ -1,12 +1,15 @@
 package com.ajyra.amarhishab.presentation.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,21 +33,26 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,16 +65,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ajyra.amarhishab.data.local.CategoryManager
+import com.ajyra.amarhishab.data.local.EncryptedSessionManager
 import com.ajyra.amarhishab.model.CategoryItem
 import com.ajyra.amarhishab.model.TransactionType
-import com.ajyra.amarhishab.ui.theme.EmeraldPrimary
-import com.ajyra.amarhishab.ui.theme.ExpenseRed
-import com.ajyra.amarhishab.ui.theme.IncomeGreen
-import com.ajyra.amarhishab.data.local.EncryptedSessionManager
+import com.ajyra.amarhishab.presentation.components.AmarStatusBadge
+import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
+import com.ajyra.amarhishab.ui.theme.AmarRadius
+import com.ajyra.amarhishab.ui.theme.AmarSpacing
+import com.ajyra.amarhishab.ui.theme.AmarTheme
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,37 +101,68 @@ fun CustomCategoriesScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var categoryToEdit by remember { mutableStateOf<CategoryItem?>(null) }
     var categoryToDelete by remember { mutableStateOf<CategoryItem?>(null) }
+    var isDeletingCategory by remember { mutableStateOf(false) }
 
     val currentType = if (selectedTabIsExpense) TransactionType.EXPENSE else TransactionType.INCOME
     val displayedCategories = remember(updateTrigger, selectedTabIsExpense, activeWorkspace) {
         categoryManager.getAllCategories(currentType, activeWorkspace.id)
     }
 
+    val colors = AmarTheme.colors
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.surfaceCard,
+        unfocusedContainerColor = colors.surfaceCard,
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = colors.borderSubtle,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary
+    )
+    val segmentedColors = SegmentedButtonDefaults.colors(
+        activeContainerColor = colors.primarySubtle,
+        activeContentColor = colors.primary,
+        activeBorderColor = colors.primary.copy(alpha = 0.45f),
+        inactiveContainerColor = colors.surfaceCard,
+        inactiveContentColor = colors.textSecondary,
+        inactiveBorderColor = colors.borderSubtle
+    )
+
     Scaffold(
+        containerColor = colors.surfaceCanvas,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (isBengali) "ক্যাটাগরি ব্যবস্থাপনা" else "Category Management",
-                        fontWeight = FontWeight.Bold
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (isBengali) "ক্যাটাগরি ব্যবস্থাপনা" else "Category Management",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = colors.textPrimary
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = colors.surfaceCard
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
                 )
-            )
+                HorizontalDivider(thickness = AmarBorderWidth.hairline, color = colors.borderSubtle)
+            }
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAddDialog = true },
-                containerColor = EmeraldPrimary,
+                containerColor = colors.primary,
                 contentColor = Color.White,
+                shape = RoundedCornerShape(AmarRadius.lg),
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
                 modifier = Modifier.testTag("add_custom_category_fab")
             ) {
                 Icon(imageVector = Icons.Default.Add, contentDescription = "Add Category")
@@ -129,29 +173,62 @@ fun CustomCategoriesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = AmarSpacing.screenHorizontal)
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Income / Expense selector
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = selectedTabIsExpense,
-                    onClick = { selectedTabIsExpense = true },
-                    shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)
+            // Income / Expense selector (responsive pill tabs for wide EN/BN labels)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(AmarRadius.md),
+                color = colors.surfaceCard,
+                border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(if (isBengali) "ব্যয় খাত" else "Expense Categories")
-                }
-                SegmentedButton(
-                    selected = !selectedTabIsExpense,
-                    onClick = { selectedTabIsExpense = false },
-                    shape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)
-                ) {
-                    Text(if (isBengali) "আয় খাত" else "Income Categories")
+                    val tabs = listOf(
+                        true to (if (isBengali) "ব্যয় খাত" else "Expense Categories"),
+                        false to (if (isBengali) "আয় খাত" else "Income Categories")
+                    )
+                    tabs.forEach { (isExpenseTab, label) ->
+                        val isSelected = selectedTabIsExpense == isExpenseTab
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(AmarRadius.sm))
+                                .semantics { selected = isSelected }
+                                .clickable { selectedTabIsExpense = isExpenseTab },
+                            shape = RoundedCornerShape(AmarRadius.sm),
+                            color = if (isSelected) colors.primarySubtle else Color.Transparent,
+                            border = if (isSelected) BorderStroke(AmarBorderWidth.hairline, colors.primary.copy(alpha = 0.45f)) else null
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isSelected) colors.primary else colors.textSecondary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             if (displayedCategories.isEmpty()) {
                 Box(
@@ -164,89 +241,105 @@ fun CustomCategoriesScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Category,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(56.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceSubtle),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Category,
+                                contentDescription = null,
+                                tint = colors.textTertiary,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
                         Text(
                             text = if (isBengali) "কোনো খাত অবশিষ্ট নেই" else "No categories available",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.textPrimary
                         )
                         Text(
                             text = if (isBengali) "নিচের '+' বাটনে চাপ দিয়ে আপনার নতুন খাত যোগ করুন" else "Tap '+' button below to create a new category",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = colors.textSecondary
                         )
                     }
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(vertical = 8.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(displayedCategories, key = { it.id }) { cat ->
                         val isCustomCategory = categoryManager.isCustom(cat.id)
+                        val typeAccent = if (cat.type == TransactionType.EXPENSE) colors.negative else colors.positive
+                        val typeSubtle = if (cat.type == TransactionType.EXPENSE) colors.negativeSubtle else colors.positiveSubtle
+
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("category_card_${cat.id}"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            shape = RoundedCornerShape(AmarRadius.lg),
+                            colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                            border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(38.dp)
                                         .clip(CircleShape)
-                                        .background(
-                                            if (cat.type == TransactionType.EXPENSE) ExpenseRed.copy(alpha = 0.15f)
-                                            else IncomeGreen.copy(alpha = 0.15f)
-                                        ),
+                                        .background(typeSubtle),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Category,
                                         contentDescription = null,
-                                        tint = if (cat.type == TransactionType.EXPENSE) ExpenseRed else IncomeGreen,
+                                        tint = typeAccent,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
 
                                 Spacer(modifier = Modifier.width(12.dp))
 
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
                                         text = if (isBengali) cat.nameBn else cat.nameEn,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary
                                     )
-                                    Text(
+                                    AmarStatusBadge(
                                         text = if (isCustomCategory) {
-                                            if (isBengali) "কাস্টম তৈরি খাত" else "Custom Category"
+                                            if (isBengali) "কাস্টম খাত" else "Custom"
                                         } else {
-                                            if (isBengali) "ডিফল্ট খাত" else "Default Category"
+                                            if (isBengali) "ডিফল্ট খাত" else "Default"
                                         },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        accentColor = if (isCustomCategory) colors.primary else colors.textSecondary
                                     )
                                 }
 
                                 if (isCustomCategory) {
-                                    IconButton(onClick = { categoryToEdit = cat }) {
+                                    IconButton(
+                                        onClick = { categoryToEdit = cat },
+                                        modifier = Modifier.testTag("edit_category_${cat.id}")
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.Edit,
                                             contentDescription = "Edit",
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = colors.primary,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -259,7 +352,7 @@ fun CustomCategoriesScreen(
                                     Icon(
                                         imageVector = Icons.Default.Delete,
                                         contentDescription = "Delete",
-                                        tint = ExpenseRed,
+                                        tint = colors.negative,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -279,10 +372,13 @@ fun CustomCategoriesScreen(
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "নতুন খাত যুক্ত করুন" else "Add Own Category",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -294,9 +390,15 @@ fun CustomCategoriesScreen(
                                 isExpenseType = true
                                 errorMessage = null
                             },
-                            shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp)
+                            shape = RoundedCornerShape(topStart = AmarRadius.sm, bottomStart = AmarRadius.sm),
+                            colors = segmentedColors
                         ) {
-                            Text(if (isBengali) "ব্যয়" else "Expense")
+                            Text(
+                                text = if (isBengali) "ব্যয়" else "Expense",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                         SegmentedButton(
                             selected = !isExpenseType,
@@ -304,9 +406,15 @@ fun CustomCategoriesScreen(
                                 isExpenseType = false
                                 errorMessage = null
                             },
-                            shape = RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp)
+                            shape = RoundedCornerShape(topEnd = AmarRadius.sm, bottomEnd = AmarRadius.sm),
+                            colors = segmentedColors
                         ) {
-                            Text(if (isBengali) "আয়" else "Income")
+                            Text(
+                                text = if (isBengali) "আয়" else "Income",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 
@@ -319,7 +427,9 @@ fun CustomCategoriesScreen(
                         label = { Text(if (isBengali) "খাতের নাম লিখুন" else "Category Name") },
                         singleLine = true,
                         isError = errorMessage != null,
-                        supportingText = errorMessage?.let { { Text(it, color = ExpenseRed) } },
+                        supportingText = errorMessage?.let { { Text(it, color = colors.negative) } },
+                        shape = RoundedCornerShape(AmarRadius.md),
+                        colors = fieldColors,
                         modifier = Modifier.fillMaxWidth().testTag("add_category_name_input")
                     )
                 }
@@ -345,14 +455,16 @@ fun CustomCategoriesScreen(
                             )
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    shape = RoundedCornerShape(AmarRadius.md),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
+                    modifier = Modifier.testTag("save_new_category_button")
                 ) {
-                    Text(if (isBengali) "সংরক্ষণ" else "Save")
+                    Text(if (isBengali) "সংরক্ষণ" else "Save", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
             }
         )
@@ -365,10 +477,13 @@ fun CustomCategoriesScreen(
 
         AlertDialog(
             onDismissRequest = { categoryToEdit = null },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "খাত সম্পাদনা করুন" else "Edit Category",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -382,8 +497,12 @@ fun CustomCategoriesScreen(
                         label = { Text(if (isBengali) "খাতের নাম" else "Category Name") },
                         singleLine = true,
                         isError = editError != null,
-                        supportingText = editError?.let { { Text(it, color = ExpenseRed) } },
-                        modifier = Modifier.fillMaxWidth()
+                        supportingText = editError?.let { { Text(it, color = colors.negative) } },
+                        shape = RoundedCornerShape(AmarRadius.md),
+                        colors = fieldColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_category_name_input")
                     )
                 }
             },
@@ -407,14 +526,16 @@ fun CustomCategoriesScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    shape = RoundedCornerShape(AmarRadius.md),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
+                    modifier = Modifier.testTag("update_category_confirm_button")
                 ) {
-                    Text(if (isBengali) "সংরক্ষণ" else "Update")
+                    Text(if (isBengali) "সংরক্ষণ" else "Update", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { categoryToEdit = null }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
             }
         )
@@ -424,10 +545,13 @@ fun CustomCategoriesScreen(
     categoryToDelete?.let { cat ->
         AlertDialog(
             onDismissRequest = { categoryToDelete = null },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "খাতটি মুছে ফেলতে চান?" else "Delete Category?",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -435,29 +559,48 @@ fun CustomCategoriesScreen(
                     text = if (isBengali)
                         "'${cat.nameBn}' খাতটি তালিকা থেকে মুছে ফেলা হবে। পূর্বের সংরক্ষিত লেনদেনসমূহের তথ্য অক্ষুণ্ণ থাকবে।"
                     else
-                        "Category '${cat.nameEn}' will be removed from future selection. Historical transactions using this category will remain safe."
+                        "Category '${cat.nameEn}' will be removed from future selection. Historical transactions using this category will remain safe.",
+                    color = colors.textSecondary
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        categoryManager.deleteCategory(cat.id, activeWorkspace.id)
+                        if (isDeletingCategory) return@Button
+                        isDeletingCategory = true
+                        val targetCat = cat
+                        val targetWorkspaceId = activeWorkspace.id
+                        val isCustomTarget = categoryManager.isCustom(targetCat.id)
                         categoryToDelete = null
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (isBengali) "খাত মুছে ফেলা হয়েছে" else "Category deleted"
-                            )
+
+                        val executeDelete: () -> Unit = {
+                            val deleted = categoryManager.deleteCategory(targetCat.id, targetWorkspaceId)
+                            isDeletingCategory = false
+                            if (deleted) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        if (isBengali) "খাত মুছে ফেলা হয়েছে" else "Category deleted"
+                                    )
+                                }
+                            }
                         }
+
+                        executeDelete()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ExpenseRed),
+                    enabled = !isDeletingCategory,
+                    shape = RoundedCornerShape(AmarRadius.md),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.negative, contentColor = Color.White),
                     modifier = Modifier.testTag("confirm_delete_category_button")
                 ) {
-                    Text(if (isBengali) "মুছে ফেলুন" else "Delete")
+                    Text(if (isBengali) "মুছে ফেলুন" else "Delete", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { categoryToDelete = null }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                TextButton(
+                    onClick = { categoryToDelete = null },
+                    modifier = Modifier.testTag("cancel_delete_category_button")
+                ) {
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
             }
         )

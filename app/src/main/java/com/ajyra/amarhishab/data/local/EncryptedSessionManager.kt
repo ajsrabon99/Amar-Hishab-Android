@@ -197,6 +197,24 @@ class EncryptedSessionManager(private val context: Context) {
 
     fun areExpenseRemindersEnabled(): Boolean = settingsPrefs.getBoolean(KEY_REMINDERS, true)
 
+    fun getLastReminderDeliveredDate(): String? =
+        settingsPrefs.getString(KEY_LAST_REMINDER_DELIVERED_DATE, null)
+
+    fun setLastReminderDeliveredDate(isoDate: String?) {
+        settingsPrefs.edit().apply {
+            if (isoDate.isNullOrBlank()) remove(KEY_LAST_REMINDER_DELIVERED_DATE)
+            else putString(KEY_LAST_REMINDER_DELIVERED_DATE, isoDate)
+            apply()
+        }
+    }
+
+    fun getLastReminderScheduledTriggerMillis(): Long =
+        settingsPrefs.getLong(KEY_LAST_REMINDER_TRIGGER_MILLIS, 0L)
+
+    fun setLastReminderScheduledTriggerMillis(triggerMillis: Long) {
+        settingsPrefs.edit().putLong(KEY_LAST_REMINDER_TRIGGER_MILLIS, triggerMillis).apply()
+    }
+
     private val _isBalanceHidden = MutableStateFlow(isBalanceHidden())
     val isBalanceHidden: StateFlow<Boolean> = _isBalanceHidden.asStateFlow()
 
@@ -250,6 +268,8 @@ class EncryptedSessionManager(private val context: Context) {
         private const val KEY_THEME = "theme"
         private const val KEY_NOTIFICATIONS = "notifications"
         private const val KEY_REMINDERS = "reminders"
+        private const val KEY_LAST_REMINDER_DELIVERED_DATE = "last_expense_reminder_date"
+        private const val KEY_LAST_REMINDER_TRIGGER_MILLIS = "last_expense_reminder_trigger_millis"
         private const val KEY_MONTHLY_SUMMARY = "monthly_summary"
         private const val KEY_APP_LOCK = "app_lock"
         private const val KEY_BALANCE_HIDDEN = "balance_hidden"

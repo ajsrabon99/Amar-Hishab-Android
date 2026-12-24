@@ -1,16 +1,12 @@
 package com.ajyra.amarhishab.data.local
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
-import android.os.Build
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import com.ajyra.amarhishab.R
 import com.ajyra.amarhishab.model.AppNotification
+import com.ajyra.amarhishab.model.NotificationCategory
+import com.ajyra.amarhishab.model.NotificationPriorityLevel
 import com.ajyra.amarhishab.model.NotificationType
+import com.ajyra.amarhishab.notifications.NotificationDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,8 +15,10 @@ import org.json.JSONObject
 
 class NotificationRepository(private val context: Context) {
 
+    private val appContext = context.applicationContext
+
     private val prefs: SharedPreferences by lazy {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     }
 
     private val _notifications = MutableStateFlow<List<AppNotification>>(emptyList())
@@ -30,34 +28,26 @@ class NotificationRepository(private val context: Context) {
     val unreadCount: StateFlow<Int> = _unreadCount.asStateFlow()
 
     init {
-        createNotificationChannel()
+        NotificationDispatcher.ensureAllChannels(appContext)
         loadNotifications()
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Amar Hishab Updates & Reminders",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Notifications for expense reminders, monthly recaps, and app updates"
-                enableLights(true)
-                enableVibration(true)
-            }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
-        }
     }
 
     fun loadNotifications() {
         val jsonString = prefs.getString(KEY_NOTIFICATIONS_JSON, null)
+        val hasSeeded = prefs.getBoolean(KEY_HAS_SEEDED_INITIAL, false)
         val list = mutableListOf<AppNotification>()
         if (jsonString != null) {
             try {
                 val array = JSONArray(jsonString)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
+                    val legacyType = try {
+                        NotificationType.valueOf(obj.getString("type"))
+                    } catch (_: Exception) {
+                        NotificationType.SYSTEM
+                    }
+                    val category = NotificationCategory.fromIdOrNull(obj.optString("category"))
+                        ?: NotificationCategory.fromLegacyType(legacyType)
                     list.add(
                         AppNotification(
                             id = obj.getString("id"),
@@ -66,33 +56,37 @@ class NotificationRepository(private val context: Context) {
                             messageEn = obj.getString("messageEn"),
                             messageBn = obj.getString("messageBn"),
                             timestamp = obj.getLong("timestamp"),
-                            type = try {
-                                NotificationType.valueOf(obj.getString("type"))
-                            } catch (e: Exception) {
-                                NotificationType.SYSTEM
-                            },
+                            type = legacyType,
                             isRead = obj.optBoolean("isRead", false),
-                            actionUrl = obj.optString("actionUrl").takeIf { it.isNotBlank() }
+                            actionUrl = obj.optString("actionUrl").takeIf { it.isNotBlank() },
+                            category = category,
+                            workspace = obj.optString("workspace").takeIf { it.isNotBlank() },
+                            referenceType = obj.optString("referenceType").takeIf { it.isNotBlank() },
+                            referenceId = obj.optString("referenceId").takeIf { it.isNotBlank() },
+                            dedupKey = obj.optString("dedupKey").takeIf { it.isNotBlank() },
+                            priority = NotificationPriorityLevel.fromKey(obj.optString("priority")),
+                            redactedSummaryEn = obj.optString("redactedSummaryEn").takeIf { it.isNotBlank() },
+                            redactedSummaryBn = obj.optString("redactedSummaryBn").takeIf { it.isNotBlank() }
                         )
                     )
                 }
-            } catch (e: Exception) {
-                // Ignore parse errors, load default seed
+            } catch (_: Exception) {
+                // Ignore corrupt entry
             }
         }
 
-        if (list.isEmpty()) {
-            // Seed initial helpful notifications for user
+        if (list.isEmpty() && !hasSeeded && jsonString == null) {
             val initial = listOf(
                 AppNotification(
                     id = "seed_1",
-                    titleEn = "Welcome to Amar Hishab v1.0.0",
-                    titleBn = "আমার হিসাব v১.০.০ এ স্বাগতম",
+                    titleEn = "Welcome to Amar Hishab",
+                    titleBn = "আমার হিসাবে স্বাগতম",
                     messageEn = "Your modern personal finance companion is ready. Track cash, bKash, Nagad, and bank transactions securely offline.",
                     messageBn = "আপনার আধুনিক ফিন্যান্স সঙ্গী এখন প্রস্তুত। ক্যাশ, বিকাশ, নগদ ও ব্যাংকের সব হিসাব নিরাপদে রাখুন।",
                     timestamp = System.currentTimeMillis() - 3600000L * 2,
                     type = NotificationType.SYSTEM,
-                    isRead = false
+                    isRead = false,
+                    category = NotificationCategory.SYSTEM_GENERAL
                 ),
                 AppNotification(
                     id = "seed_2",
@@ -102,20 +96,23 @@ class NotificationRepository(private val context: Context) {
                     messageBn = "প্রতিদিনের খরচ নিয়মিত যুক্ত করুন যাতে মাস শেষে সঠিক হিসাব পাওয়া যায়।",
                     timestamp = System.currentTimeMillis() - 3600000L * 24,
                     type = NotificationType.EXPENSE_REMINDER,
-                    isRead = false
+                    isRead = false,
+                    actionUrl = "notification_center",
+                    category = NotificationCategory.DAILY_EXPENSE_REMINDER
                 )
             )
+            prefs.edit().putBoolean(KEY_HAS_SEEDED_INITIAL, true).apply()
             list.addAll(initial)
             saveList(list)
+        } else {
+            _notifications.value = list
+            _unreadCount.value = list.count { !it.isRead }
         }
-
-        _notifications.value = list
-        _unreadCount.value = list.count { !it.isRead }
     }
 
     private fun saveList(list: List<AppNotification>) {
         val array = JSONArray()
-        for (item in list) {
+        for (item in list.take(250)) {
             val obj = JSONObject().apply {
                 put("id", item.id)
                 put("titleEn", item.titleEn)
@@ -126,6 +123,14 @@ class NotificationRepository(private val context: Context) {
                 put("type", item.type.name)
                 put("isRead", item.isRead)
                 put("actionUrl", item.actionUrl ?: "")
+                put("category", item.category.id)
+                put("workspace", item.workspace ?: "")
+                put("referenceType", item.referenceType ?: "")
+                put("referenceId", item.referenceId ?: "")
+                put("dedupKey", item.dedupKey ?: "")
+                put("priority", item.priority.key)
+                put("redactedSummaryEn", item.redactedSummaryEn ?: "")
+                put("redactedSummaryBn", item.redactedSummaryBn ?: "")
             }
             array.put(obj)
         }
@@ -136,7 +141,6 @@ class NotificationRepository(private val context: Context) {
 
     fun addNotification(notification: AppNotification, showSystemNotification: Boolean = true) {
         val current = _notifications.value.toMutableList()
-        // Prevent duplicate IDs
         current.removeAll { it.id == notification.id }
         current.add(0, notification)
         saveList(current)
@@ -159,6 +163,7 @@ class NotificationRepository(private val context: Context) {
     }
 
     fun clearAll() {
+        prefs.edit().putBoolean(KEY_HAS_SEEDED_INITIAL, true).apply()
         saveList(emptyList())
     }
 
@@ -168,50 +173,9 @@ class NotificationRepository(private val context: Context) {
     }
 
     fun postSystemNotification(notification: AppNotification) {
-        try {
-            val session = EncryptedSessionManager.getInstance(context)
-            if (!session.areNotificationsEnabled()) return
-
-            val isBengali = session.getSavedLanguage() == "bn"
-            val title = if (isBengali) notification.titleBn else notification.titleEn
-            val content = if (isBengali) notification.messageBn else notification.messageEn
-
-            val intent = Intent(context, com.ajyra.amarhishab.MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                if (notification.actionUrl != null) {
-                    putExtra("destination", "settings")
-                    putExtra("section", "community")
-                    data = android.net.Uri.parse(notification.actionUrl)
-                }
-            }
-            val pendingIntent = android.app.PendingIntent.getActivity(
-                context,
-                notification.id.hashCode(),
-                intent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) android.app.PendingIntent.FLAG_IMMUTABLE else 0)
-            )
-
-            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(title)
-                .setContentText(content)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(content))
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-
-            val manager = NotificationManagerCompat.from(context)
-            manager.notify(notification.id.hashCode(), builder.build())
-        } catch (e: SecurityException) {
-            // Permission not granted yet on Android 13+
-        } catch (e: Exception) {
-            // Ignore system notification errors
-        }
+        NotificationDispatcher.postSystemNotificationOnly(appContext, notification)
     }
 
-    /**
-     * Professional one-time welcome notification for newly installed app on first launch.
-     */
     fun triggerFirstLaunchWelcomeNotificationOnce() {
         val hasPrompted = prefs.getBoolean(KEY_PROMPTED_WELCOME, false)
         if (!hasPrompted) {
@@ -219,13 +183,14 @@ class NotificationRepository(private val context: Context) {
             val notification = AppNotification(
                 id = "welcome_midnight_serenity",
                 titleEn = "Welcome to Midnight Serenity 🌙",
-                titleBn = "Welcome to Midnight Serenity 🌙",
+                titleBn = "মিডনাইট সেরেনিটিতে স্বাগতম 🌙",
                 messageEn = "A calmer new look for your daily finances. Explore the latest Amar Hishab experience and keep your finances organized, one day at a time.",
-                messageBn = "A calmer new look for your daily finances. Explore the latest Amar Hishab experience and keep your finances organized, one day at a time.",
+                messageBn = "আপনার প্রতিদিনের হিসাবের জন্য আরও পরিচ্ছন্ন অভিজ্ঞতা। প্রতিটি দিন গুছিয়ে রাখুন আমার হিসেবে।",
                 timestamp = System.currentTimeMillis(),
                 type = NotificationType.SYSTEM,
                 isRead = false,
-                actionUrl = null
+                category = NotificationCategory.SYSTEM_GENERAL,
+                actionUrl = "notification_center"
             )
             addNotification(notification, showSystemNotification = true)
         }
@@ -244,16 +209,24 @@ class NotificationRepository(private val context: Context) {
                 timestamp = System.currentTimeMillis(),
                 type = NotificationType.SYSTEM,
                 isRead = false,
+                category = NotificationCategory.SYSTEM_GENERAL,
                 actionUrl = "amarhishab://settings/community"
             )
             addNotification(notification, showSystemNotification = true)
         }
     }
 
+    fun resetForTesting() {
+        prefs.edit().clear().commit()
+        NotificationDispatcher.ensureAllChannels(appContext)
+        loadNotifications()
+    }
+
     companion object {
         const val CHANNEL_ID = "amar_hishab_channel_general"
         private const val PREF_NAME = "amar_hishab_notifications"
         private const val KEY_NOTIFICATIONS_JSON = "notifications_json"
+        private const val KEY_HAS_SEEDED_INITIAL = "key_has_seeded_initial"
         private const val KEY_PROMPTED_TELEGRAM = "key_prompted_telegram_community"
         private const val KEY_PROMPTED_WELCOME = "key_prompted_welcome_midnight_serenity"
 
@@ -261,10 +234,20 @@ class NotificationRepository(private val context: Context) {
         private var INSTANCE: NotificationRepository? = null
 
         fun getInstance(context: Context): NotificationRepository {
-            return INSTANCE ?: synchronized(this) {
-                val instance = NotificationRepository(context.applicationContext)
-                INSTANCE = instance
-                instance
+            val appCtx = context.applicationContext
+            val existing = INSTANCE
+            if (existing != null && existing.appContext === appCtx) {
+                return existing
+            }
+            return synchronized(this) {
+                val cur = INSTANCE
+                if (cur != null && cur.appContext === appCtx) {
+                    cur
+                } else {
+                    val instance = NotificationRepository(appCtx)
+                    INSTANCE = instance
+                    instance
+                }
             }
         }
     }

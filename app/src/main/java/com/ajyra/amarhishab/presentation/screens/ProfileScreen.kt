@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,14 +27,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,15 +63,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.ajyra.amarhishab.presentation.components.AmarSectionHeader
+import com.ajyra.amarhishab.presentation.components.AmarStatusBadge
+import com.ajyra.amarhishab.presentation.components.StartIoBanner
 import com.ajyra.amarhishab.presentation.viewmodel.ProfileViewModel
-import com.ajyra.amarhishab.ui.theme.EmeraldPrimary
+import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
+import com.ajyra.amarhishab.ui.theme.AmarRadius
+import com.ajyra.amarhishab.ui.theme.AmarSpacing
+import com.ajyra.amarhishab.ui.theme.AmarTheme
+import com.ajyra.amarhishab.ui.theme.tabular
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,6 +90,15 @@ fun ProfileScreen(
     isBengali: Boolean,
     onNavigateToSettings: () -> Unit
 ) {
+    val colors = AmarTheme.colors
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = colors.surfaceCard,
+        unfocusedContainerColor = colors.surfaceCard,
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = colors.borderSubtle,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary
+    )
     val context = LocalContext.current
     val currentUser by profileViewModel.currentUser.collectAsState()
     val snackbarMessage by profileViewModel.snackbarMessage.collectAsState()
@@ -113,10 +130,13 @@ fun ProfileScreen(
 
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "প্রোফাইল সম্পাদনা" else "Edit Profile",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -126,13 +146,11 @@ fun ProfileScreen(
                         onValueChange = { editName = it },
                         label = { Text(if (isBengali) "পুরো নাম" else "Full Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(AmarRadius.md),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("edit_profile_name"),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = EmeraldPrimary,
-                            focusedLabelColor = EmeraldPrimary
-                        )
+                        colors = fieldColors
                     )
 
                     OutlinedTextField(
@@ -141,13 +159,11 @@ fun ProfileScreen(
                         label = { Text(if (isBengali) "ইমেইল এড্রেস" else "Email Address") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        shape = RoundedCornerShape(AmarRadius.md),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("edit_profile_email"),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = EmeraldPrimary,
-                            focusedLabelColor = EmeraldPrimary
-                        )
+                        colors = fieldColors
                     )
 
                     OutlinedTextField(
@@ -155,14 +171,13 @@ fun ProfileScreen(
                         onValueChange = { editPhone = it },
                         label = { Text(if (isBengali) "ফোন নম্বর" else "Phone Number") },
                         singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.tabular(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        shape = RoundedCornerShape(AmarRadius.md),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("edit_profile_phone"),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = EmeraldPrimary,
-                            focusedLabelColor = EmeraldPrimary
-                        )
+                        colors = fieldColors
                     )
                 }
             },
@@ -172,46 +187,52 @@ fun ProfileScreen(
                         profileViewModel.updateProfile(editName, editEmail, editPhone)
                         showEditDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                    shape = RoundedCornerShape(AmarRadius.md),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
                     modifier = Modifier.testTag("save_profile_button")
                 ) {
-                    Text(if (isBengali) "সংরক্ষণ করুন" else "Save")
+                    Text(if (isBengali) "সংরক্ষণ করুন" else "Save", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showEditDialog = false }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
             }
         )
     }
 
     Scaffold(
+        containerColor = colors.surfaceCanvas,
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (isBengali) "ইউজার প্রোফাইল" else "User Profile",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                actions = {
-                    IconButton(
-                        onClick = onNavigateToSettings,
-                        modifier = Modifier.testTag("profile_to_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = if (isBengali) "সেটিংস" else "Settings",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (isBengali) "ইউজার প্রোফাইল" else "User Profile",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onNavigateToSettings,
+                            modifier = Modifier.testTag("profile_to_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = if (isBengali) "সেটিংস" else "Settings",
+                                tint = colors.textSecondary
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = colors.surfaceCard
+                    )
                 )
-            )
+                HorizontalDivider(thickness = AmarBorderWidth.hairline, color = colors.borderSubtle)
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
@@ -220,16 +241,17 @@ fun ProfileScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .testTag("profile_screen_scroll"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = AmarSpacing.screenHorizontal, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Profile Card with Photo and Basic Details
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -240,7 +262,7 @@ fun ProfileScreen(
                         // Profile Photo with Camera / Edit Overlay
                         Box(
                             modifier = Modifier
-                                .size(104.dp)
+                                .size(100.dp)
                                 .clickable {
                                     photoPickerLauncher.launch(
                                         androidx.activity.result.PickVisualMediaRequest(
@@ -268,23 +290,23 @@ fun ProfileScreen(
                                     bitmap = bitmap.asImageBitmap(),
                                     contentDescription = "Profile Photo",
                                     modifier = Modifier
-                                        .size(100.dp)
+                                        .size(96.dp)
                                         .clip(CircleShape),
                                     contentScale = ContentScale.Crop
                                 )
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(100.dp)
+                                        .size(96.dp)
                                         .clip(CircleShape)
-                                        .background(EmeraldPrimary.copy(alpha = 0.15f)),
+                                        .background(colors.primarySubtle),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Person,
                                         contentDescription = null,
-                                        tint = EmeraldPrimary,
-                                        modifier = Modifier.size(54.dp)
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(48.dp)
                                     )
                                 }
                             }
@@ -292,16 +314,16 @@ fun ProfileScreen(
                             // Camera button badge
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
-                                    .background(EmeraldPrimary),
+                                    .background(colors.primary),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.CameraAlt,
                                     contentDescription = if (isBengali) "ছবি পরিবর্তন" else "Change photo",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -313,41 +335,39 @@ fun ProfileScreen(
                             text = currentUser.displayName.ifBlank { "AJ SRABON" },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = colors.textPrimary
                         )
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
 
                         // User Role / Title Badge
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(EmeraldPrimary.copy(alpha = 0.12f))
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = if (isBengali) "ব্যক্তিগত একাউন্ট • অফলাইন মোড" else "Personal Account • Offline First",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
+                        AmarStatusBadge(
+                            text = if (isBengali) "ব্যক্তিগত একাউন্ট • অফলাইন সুরক্ষিত" else "Personal Account • Offline First",
+                            accentColor = colors.primary,
+                            icon = Icons.Default.VerifiedUser
+                        )
 
                         Spacer(modifier = Modifier.height(16.dp))
 
                         // Edit Profile Button
                         OutlinedButton(
                             onClick = { showEditDialog = true },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(AmarRadius.md),
+                            border = BorderStroke(AmarBorderWidth.hairline, colors.borderStrong),
                             modifier = Modifier.testTag("edit_profile_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Edit,
                                 contentDescription = null,
+                                tint = colors.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isBengali) "তথ্য সম্পাদনা করুন" else "Edit Profile")
+                            Text(
+                                text = if (isBengali) "তথ্য সম্পাদনা করুন" else "Edit Profile",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -355,18 +375,16 @@ fun ProfileScreen(
 
             // Contact & Info Card
             item {
-                Text(
-                    text = if (isBengali) "ব্যবহারকারী বিবরণ" else "Personal Details",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp)
+                AmarSectionHeader(
+                    title = if (isBengali) "ব্যবহারকারী বিবরণ" else "Personal Details"
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column {
                         ProfileInfoRow(
@@ -374,13 +392,21 @@ fun ProfileScreen(
                             label = if (isBengali) "নাম" else "Full Name",
                             value = currentUser.displayName.ifBlank { "AJ SRABON" }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         ProfileInfoRow(
                             icon = Icons.Default.Email,
                             label = if (isBengali) "ইমেইল এড্রেস" else "Email Address",
                             value = currentUser.email.ifBlank { "ashrafuzzamansrabon@gmail.com" }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         ProfileInfoRow(
                             icon = Icons.Default.Phone,
                             label = if (isBengali) "ফোন নম্বর" else "Phone Number",
@@ -392,20 +418,18 @@ fun ProfileScreen(
 
             // App Settings Shortcut Card
             item {
-                Text(
-                    text = if (isBengali) "অ্যাপ অপশন" else "Quick Preferences",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp)
+                AmarSectionHeader(
+                    title = if (isBengali) "অ্যাপ অপশন" else "Quick Preferences"
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onNavigateToSettings() },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -417,14 +441,14 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(EmeraldPrimary.copy(alpha = 0.12f)),
+                                .background(colors.primarySubtle),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Settings,
                                 contentDescription = null,
-                                tint = EmeraldPrimary,
-                                modifier = Modifier.size(22.dp)
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
@@ -433,30 +457,31 @@ fun ProfileScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (isBengali) "অ্যাপ সেটিংস" else "All Settings",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = if (isBengali) "থিম, ভাষা, বিজ্ঞপ্তি, নিরাপত্তা ও আপডেট" else "Theme, Language, Security, Updates",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.textSecondary
                             )
                         }
 
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            tint = colors.textTertiary,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             }
 
             item {
-                Spacer(modifier = Modifier.height(12.dp))
-                com.ajyra.amarhishab.presentation.components.AdMobBanner()
+                Spacer(modifier = Modifier.height(8.dp))
+                StartIoBanner(modifier = Modifier.testTag("startio_banner_profile"))
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
@@ -465,10 +490,11 @@ fun ProfileScreen(
 
 @Composable
 private fun ProfileInfoRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     value: String
 ) {
+    val colors = AmarTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -479,14 +505,14 @@ private fun ProfileInfoRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(EmeraldPrimary.copy(alpha = 0.1f)),
+                .background(colors.primarySubtle),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = EmeraldPrimary,
-                modifier = Modifier.size(20.dp)
+                tint = colors.primary,
+                modifier = Modifier.size(18.dp)
             )
         }
 
@@ -496,14 +522,14 @@ private fun ProfileInfoRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = colors.textSecondary
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = value,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.tabular(),
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = colors.textPrimary
             )
         }
     }

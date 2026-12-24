@@ -1,8 +1,11 @@
 package com.ajyra.amarhishab.presentation.screens
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import com.ajyra.amarhishab.analytics.AnalyticsManager
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -18,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +29,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Brightness4
@@ -59,6 +65,8 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,7 +103,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -106,10 +117,14 @@ import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ajyra.amarhishab.data.local.AmarHishabDatabase
 import com.ajyra.amarhishab.data.service.BackupAnalysis
 import com.ajyra.amarhishab.data.service.DataBackupService
 import com.ajyra.amarhishab.data.service.RestoreResult
+import com.ajyra.amarhishab.notifications.ExpenseReminderScheduler
 import com.ajyra.amarhishab.ui.theme.ExpenseRed
 import com.ajyra.amarhishab.ui.theme.IncomeGreen
 import kotlinx.coroutines.launch
@@ -118,10 +133,18 @@ import com.ajyra.amarhishab.R
 import com.ajyra.amarhishab.data.local.ReleaseNotesRepository
 import com.ajyra.amarhishab.data.repository.GitHubUpdateRepository
 import com.ajyra.amarhishab.model.AppUpdateInfo
+import com.ajyra.amarhishab.presentation.components.AmarInfoBanner
+import com.ajyra.amarhishab.presentation.components.AmarSectionHeader
 import com.ajyra.amarhishab.presentation.viewmodel.SettingsViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.UpdateCheckState
+import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
+import com.ajyra.amarhishab.ui.theme.AmarElevation
+import com.ajyra.amarhishab.ui.theme.AmarRadius
+import com.ajyra.amarhishab.ui.theme.AmarSpacing
+import com.ajyra.amarhishab.ui.theme.AmarTheme
 import com.ajyra.amarhishab.ui.theme.EmeraldPrimary
 import com.ajyra.amarhishab.ui.theme.FintechPrimary
+import com.ajyra.amarhishab.ui.theme.tabular
 import com.ajyra.amarhishab.utils.BiometricHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -133,9 +156,11 @@ fun SettingsScreen(
     onNavigateToStatement: () -> Unit = {},
     onNavigateToImportData: () -> Unit = {},
     onNavigateToCustomCategories: () -> Unit = {},
+    onNavigateToNotificationCenter: () -> Unit = {},
     onDataRestored: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val language by viewModel.language.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
@@ -152,6 +177,7 @@ fun SettingsScreen(
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val colors = AmarTheme.colors
     var isCreatingBackup by remember { mutableStateOf(false) }
     var isAnalyzingBackup by remember { mutableStateOf(false) }
     var isRestoringBackup by remember { mutableStateOf(false) }
@@ -159,6 +185,98 @@ fun SettingsScreen(
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var restoreResult by remember { mutableStateOf<RestoreResult?>(null) }
     var backupError by remember { mutableStateOf<String?>(null) }
+
+    var hasNotifPermission by remember {
+        mutableStateOf(ExpenseReminderScheduler.areAppNotificationsAllowed(context))
+    }
+    var canExactAlarm by remember {
+        mutableStateOf(ExpenseReminderScheduler.canScheduleExactAlarms(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPermission = ExpenseReminderScheduler.areAppNotificationsAllowed(context)
+                canExactAlarm = ExpenseReminderScheduler.canScheduleExactAlarms(context)
+                viewModel.refreshNotificationToggles()
+                ExpenseReminderScheduler.syncSchedule(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val openNotificationSettings: () -> Unit = {
+        val appSettingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+        try {
+            context.startActivity(appSettingsIntent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
+            } catch (_: Exception) {}
+        }
+    }
+
+    val openExactAlarmSettings: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val exactIntent = Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:${context.packageName}")
+            )
+            try {
+                context.startActivity(exactIntent)
+            } catch (_: Exception) {
+                try {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted && ExpenseReminderScheduler.areAppNotificationsAllowed(context)
+        canExactAlarm = ExpenseReminderScheduler.canScheduleExactAlarms(context)
+        viewModel.toggleNotifications(granted)
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context as? android.app.Activity
+            val shouldShowRationale = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+            if (!shouldShowRationale) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (isBengali) "বিজ্ঞপ্তি চালু করতে সিস্টেম সেটিংস থেকে অনুমতি দিন"
+                        else "Enable notifications in System Settings to receive reminders"
+                    )
+                }
+            }
+        }
+    }
+
+    val requestOrOpenNotificationPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !ExpenseReminderScheduler.hasPostNotificationsPermission(context)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (!ExpenseReminderScheduler.areAppNotificationsAllowed(context)) {
+            openNotificationSettings()
+        }
+    }
 
     val restoreFilePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -195,7 +313,10 @@ fun SettingsScreen(
                 val zipFile = DataBackupService.createBackup(
                     context = context,
                     dao = db.transactionDao(),
-                    goalDao = db.savingsGoalDao()
+                    goalDao = db.savingsGoalDao(),
+                    periodDao = db.accountingPeriodDao(),
+                    accountDao = db.financialAccountDao(),
+                    debtDao = db.debtDao()
                 )
                 DataBackupService.shareBackupFile(context, zipFile, isBengali)
                 AnalyticsManager.logEvent(
@@ -225,7 +346,10 @@ fun SettingsScreen(
                     uri = uri,
                     dao = db.transactionDao(),
                     goalDao = db.savingsGoalDao(),
-                    database = db
+                    database = db,
+                    periodDao = db.accountingPeriodDao(),
+                    accountDao = db.financialAccountDao(),
+                    debtDao = db.debtDao()
                 )
                 backupAnalysis = null
                 pendingRestoreUri = null
@@ -323,11 +447,14 @@ fun SettingsScreen(
     if (isChecking3DUpdate) {
         AlertDialog(
             onDismissRequest = { isChecking3DUpdate = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             confirmButton = {},
             title = {
                 Text(
                     text = if (isBengali) "আপডেট সার্ভার অনুসন্ধান..." else "Checking for Updates...",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -351,7 +478,7 @@ fun SettingsScreen(
                                 brush = Brush.radialGradient(
                                     colors = listOf(FintechPrimary, EmeraldPrimary, Color(0xFF0F172A))
                                 ),
-                                shape = RoundedCornerShape(18.dp)
+                                shape = RoundedCornerShape(AmarRadius.lg)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -362,23 +489,22 @@ fun SettingsScreen(
                             modifier = Modifier.size(38.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(AmarSpacing.md))
                     Text(
                         text = if (isBengali) "সার্ভারের সাথে সংযোগ স্থাপন করা হচ্ছে..." else "Connecting to live update server...",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = colors.textPrimary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "amar-hisab.onrender.com/app",
                         style = MaterialTheme.typography.labelSmall,
-                        color = FintechPrimary,
+                        color = colors.primary,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-            },
-            shape = RoundedCornerShape(20.dp)
+            }
         )
     }
 
@@ -386,10 +512,13 @@ fun SettingsScreen(
     if (showThemeDialog) {
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "থিম নির্বাচন করুন" else "Choose Theme",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -402,6 +531,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(AmarRadius.md))
                                 .clickable {
                                     viewModel.setTheme(mode)
                                     showThemeDialog = false
@@ -415,19 +545,19 @@ fun SettingsScreen(
                                     viewModel.setTheme(mode)
                                     showThemeDialog = false
                                 },
-                                colors = RadioButtonDefaults.colors(selectedColor = EmeraldPrimary)
+                                colors = RadioButtonDefaults.colors(selectedColor = colors.primary)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Icon(imageVector = icon, contentDescription = null, tint = EmeraldPrimary)
+                            Icon(imageVector = icon, contentDescription = null, tint = colors.primary)
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                            Text(text = label, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showThemeDialog = false }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
             }
         )
@@ -438,10 +568,13 @@ fun SettingsScreen(
         val notes = ReleaseNotesRepository.releaseNotes
         AlertDialog(
             onDismissRequest = { showReleaseNotesDialog = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "রিলিজ নোটস" else "Release Notes",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -449,9 +582,9 @@ fun SettingsScreen(
                     for (note in notes) {
                         Text(
                             text = "v${note.versionName} (${note.releaseDate})",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleSmall.tabular(),
                             fontWeight = FontWeight.Bold,
-                            color = EmeraldPrimary
+                            color = colors.primary
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         val feats = if (isBengali) note.featuresBn else note.featuresEn
@@ -459,6 +592,7 @@ fun SettingsScreen(
                             Text(
                                 text = "• $feat",
                                 style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
                                 modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)
                             )
                         }
@@ -468,7 +602,7 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showReleaseNotesDialog = false }) {
-                    Text(if (isBengali) "ঠিক আছে" else "Close")
+                    Text(if (isBengali) "ঠিক আছে" else "Close", color = colors.primary)
                 }
             }
         )
@@ -478,10 +612,13 @@ fun SettingsScreen(
     if (showHelpDialog) {
         AlertDialog(
             onDismissRequest = { showHelpDialog = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "সহায়তা ও তথ্য" else "Help & Support",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -490,19 +627,20 @@ fun SettingsScreen(
                         text = if (isBengali)
                             "আমার হিসাব একটি সম্পূর্ণ অফলাইন-সক্ষম, ব্যক্তিগত আর্থিক হিসাব ব্যবস্থাপনা অ্যাপ্লিকেশন।"
                         else
-                            "Amar Hishab is a complete offline-first personal finance tracking application."
+                            "Amar Hishab is a complete offline-first personal finance tracking application.",
+                        color = colors.textPrimary
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = "Developer: AJ SRABON\nEmail: ashrafuzzamansrabon@gmail.com\nGitHub: github.com/${GitHubUpdateRepository.GITHUB_OWNER}/${GitHubUpdateRepository.GITHUB_REPO}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colors.textSecondary
                     )
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showHelpDialog = false }) {
-                    Text(if (isBengali) "ঠিক আছে" else "Close")
+                    Text(if (isBengali) "ঠিক আছে" else "Close", color = colors.primary)
                 }
             }
         )
@@ -512,11 +650,14 @@ fun SettingsScreen(
         val donationNumber = "01327206804"
         AlertDialog(
             onDismissRequest = { showDonationDialog = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Text(
                     text = if (isBengali) "অনুদান" else "Donation",
                     fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary
                 )
             },
             text = {
@@ -650,10 +791,9 @@ fun SettingsScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showDonationDialog = false }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
-            },
-            shape = RoundedCornerShape(18.dp)
+            }
         )
     }
 
@@ -662,6 +802,8 @@ fun SettingsScreen(
         is UpdateCheckState.Checking -> {
             AlertDialog(
                 onDismissRequest = { /* Loading state */ },
+                containerColor = colors.surfaceCard,
+                shape = RoundedCornerShape(AmarRadius.xl),
                 confirmButton = {},
                 text = {
                     Row(
@@ -674,53 +816,59 @@ fun SettingsScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.5.dp,
-                            color = FintechPrimary
+                            color = colors.primary
                         )
-                        Spacer(modifier = Modifier.width(16.dp))
+                        Spacer(modifier = Modifier.width(AmarSpacing.md))
                         Text(
                             text = if (isBengali) "আপডেট চেক করা হচ্ছে..." else "Checking for updates...",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textPrimary
                         )
                     }
-                },
-                shape = RoundedCornerShape(16.dp)
+                }
             )
         }
         is UpdateCheckState.UpdateAvailable -> {
             val info = state.info
             AlertDialog(
                 onDismissRequest = { viewModel.dismissUpdateDialog() },
+                containerColor = colors.surfaceCard,
+                shape = RoundedCornerShape(AmarRadius.xl),
                 title = {
                     Text(
                         text = if (isBengali) "নতুন আপডেট উপলব্ধ" else "New update available",
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary
                     )
                 },
                 text = {
                     Column {
                         Text(
                             text = "Amar Hishab v${info.latestVersion}",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleSmall.tabular(),
                             fontWeight = FontWeight.SemiBold,
-                            color = FintechPrimary
+                            color = colors.primary
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                            shape = RoundedCornerShape(10.dp)
+                            colors = CardDefaults.cardColors(containerColor = colors.surfaceSubtle),
+                            border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                            elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none),
+                            shape = RoundedCornerShape(AmarRadius.md)
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                            Column(modifier = Modifier.padding(AmarSpacing.sm)) {
                                 Text(
                                     text = if (isBengali) "পরিবর্তনসমূহ:" else "What's new:",
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = info.releaseNotes,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                             }
                         }
@@ -737,15 +885,15 @@ fun SettingsScreen(
                                 // Fallback
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = FintechPrimary),
-                        shape = RoundedCornerShape(10.dp)
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
+                        shape = RoundedCornerShape(AmarRadius.md)
                     ) {
                         Text(if (isBengali) "এখনই আপডেট করুন" else "Update Now")
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { viewModel.dismissUpdateDialog() }) {
-                        Text(if (isBengali) "এখন নয়" else "Not Now")
+                        Text(if (isBengali) "এখন নয়" else "Not Now", color = colors.textSecondary)
                     }
                 }
             )
@@ -753,10 +901,13 @@ fun SettingsScreen(
         is UpdateCheckState.UpToDate -> {
             AlertDialog(
                 onDismissRequest = { viewModel.dismissUpdateDialog() },
+                containerColor = colors.surfaceCard,
+                shape = RoundedCornerShape(AmarRadius.xl),
                 title = {
                     Text(
                         text = if (isBengali) "অ্যাপ আপ-টু-ডেট" else "You're up to date",
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary
                     )
                 },
                 text = {
@@ -764,12 +915,13 @@ fun SettingsScreen(
                         text = if (isBengali)
                             "আপনি আমার হিসাব এর সর্বশেষ সংস্করণ ব্যবহার করছেন।"
                         else
-                            "You're using the latest version of Amar Hishab."
+                            "You're using the latest version of Amar Hishab.",
+                        color = colors.textSecondary
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = { viewModel.dismissUpdateDialog() }) {
-                        Text(if (isBengali) "ঠিক আছে" else "OK")
+                        Text(if (isBengali) "ঠিক আছে" else "OK", color = colors.primary)
                     }
                 }
             )
@@ -777,18 +929,24 @@ fun SettingsScreen(
         is UpdateCheckState.Error -> {
             AlertDialog(
                 onDismissRequest = { viewModel.dismissUpdateDialog() },
+                containerColor = colors.surfaceCard,
+                shape = RoundedCornerShape(AmarRadius.xl),
                 title = {
                     Text(
                         text = if (isBengali) "আপডেট চেক করা সম্ভব হয়নি" else "Couldn't check for updates",
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary
                     )
                 },
                 text = {
-                    Text(text = if (isBengali) state.messageBn else state.messageEn)
+                    Text(
+                        text = if (isBengali) state.messageBn else state.messageEn,
+                        color = colors.textSecondary
+                    )
                 },
                 confirmButton = {
                     TextButton(onClick = { viewModel.dismissUpdateDialog() }) {
-                        Text(if (isBengali) "ঠিক আছে" else "OK")
+                        Text(if (isBengali) "ঠিক আছে" else "OK", color = colors.primary)
                     }
                 }
             )
@@ -800,6 +958,8 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { isOpeningTelegram = false },
             confirmButton = {},
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             text = {
                 Column(
                     modifier = Modifier
@@ -826,12 +986,12 @@ fun SettingsScreen(
                             modifier = Modifier.size(44.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(AmarSpacing.md))
                     Text(
                         text = if (isBengali) "টেলিগ্রাম কমিউনিটিতে যুক্ত হচ্ছে..." else "Opening Telegram Community...",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = colors.textPrimary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -840,19 +1000,17 @@ fun SettingsScreen(
                         color = Color(0xFF229ED9),
                         fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(AmarSpacing.md))
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth(0.7f)
                             .height(4.dp)
                             .clip(RoundedCornerShape(2.dp)),
                         color = Color(0xFF229ED9),
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        trackColor = colors.surfaceSubtle
                     )
                 }
-            },
-            shape = RoundedCornerShape(20.dp),
-            containerColor = MaterialTheme.colorScheme.surface
+            }
         )
     }
 
@@ -860,23 +1018,27 @@ fun SettingsScreen(
     if (isCreatingBackup) {
         AlertDialog(
             onDismissRequest = {},
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             confirmButton = {},
             title = {
                 Text(
                     text = if (isBengali) "ব্যাকআপ ফাইল তৈরি হচ্ছে..." else "Creating Backup .ZIP...",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(AmarSpacing.md),
                     modifier = Modifier.padding(vertical = 12.dp)
                 ) {
-                    CircularProgressIndicator(color = EmeraldPrimary, strokeWidth = 3.dp)
+                    CircularProgressIndicator(color = colors.primary, strokeWidth = 3.dp)
                     Text(
                         text = if (isBengali) "অনুগ্রহ করে অপেক্ষা করুন, সমস্ত হিসাব সুরক্ষিত জিপ ফাইলে সাজানো হচ্ছে" else "Please wait while your data is safely packaged into a .ZIP archive",
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary
                     )
                 }
             }
@@ -886,23 +1048,27 @@ fun SettingsScreen(
     if (isAnalyzingBackup || isRestoringBackup) {
         AlertDialog(
             onDismissRequest = {},
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             confirmButton = {},
             title = {
                 Text(
                     text = if (isBengali) "ব্যাকআপ প্রক্রিয়াধীন..." else "Processing Backup...",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(AmarSpacing.md),
                     modifier = Modifier.padding(vertical = 12.dp)
                 ) {
-                    CircularProgressIndicator(color = EmeraldPrimary, strokeWidth = 3.dp)
+                    CircularProgressIndicator(color = colors.primary, strokeWidth = 3.dp)
                     Text(
                         text = if (isBengali) "ব্যাকআপ ফাইলটি যাচাই ও প্রস্তুত করা হচ্ছে..." else "Validating and restoring backup data...",
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary
                     )
                 }
             }
@@ -915,34 +1081,39 @@ fun SettingsScreen(
                 backupAnalysis = null
                 pendingRestoreUri = null
             },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             icon = {
                 Icon(
                     imageVector = Icons.Default.FolderZip,
                     contentDescription = null,
-                    tint = EmeraldPrimary,
+                    tint = colors.primary,
                     modifier = Modifier.size(36.dp)
                 )
             },
             title = {
                 Text(
                     text = if (isBengali) "ব্যাকআপ ডেটা পুনরুদ্ধার" else "Restore Backup Archive",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(AmarSpacing.sm)) {
                     Text(
                         text = if (isBengali) "নির্বাচিত ব্যাকআপ ফাইলের বিবরণ:" else "Backup file summary:",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
                     )
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(AmarRadius.md),
+                        color = colors.surfaceSubtle,
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(AmarSpacing.sm),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
@@ -952,12 +1123,16 @@ fun SettingsScreen(
                                 Text(
                                     text = if (isBengali) "ব্যাকআপের তারিখ:" else "Backup Date:",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = analysis.backupDate,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    textAlign = TextAlign.End
                                 )
                             }
                             Row(
@@ -967,12 +1142,17 @@ fun SettingsScreen(
                                 Text(
                                     text = if (isBengali) "মোট লেনদেন:" else "Total Transactions:",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "${analysis.transactionCount} (${if (isBengali) "ব্যক্তিগত: ${analysis.personalTransactionCount}, ব্যবসায়িক: ${analysis.businessTransactionCount}" else "Personal: ${analysis.personalTransactionCount}, Business: ${analysis.businessTransactionCount}"})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                             Row(
@@ -982,12 +1162,16 @@ fun SettingsScreen(
                                 Text(
                                     text = if (isBengali) "কাস্টম খাত:" else "Custom Categories:",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "${analysis.categoryCount}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    textAlign = TextAlign.End
                                 )
                             }
                             Row(
@@ -997,13 +1181,39 @@ fun SettingsScreen(
                                 Text(
                                     text = if (isBengali) "সঞ্চয় লক্ষ্য (Goals):" else "Savings Goals:",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "${analysis.goalCount}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    textAlign = TextAlign.End
                                 )
+                            }
+                            if (analysis.accountCount > 0 || analysis.debtCount > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (isBengali) "অ্যাকাউন্ট ও ধার রেকর্ড:" else "Accounts & Debts:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isBengali) "${analysis.accountCount} অ্যাকাউন্ট, ${analysis.debtCount} ধার"
+                                        else "${analysis.accountCount} accounts, ${analysis.debtCount} debts",
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary,
+                                        textAlign = TextAlign.End
+                                    )
+                                }
                             }
                             if (analysis.hasProfileData) {
                                 Row(
@@ -1013,12 +1223,17 @@ fun SettingsScreen(
                                     Text(
                                         text = if (isBengali) "প্রোফাইল ও ছবি:" else "Profile & Photo:",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (analysis.hasProfilePhoto) "${analysis.profileName} (ছবি সহ)" else analysis.profileName.ifBlank { "সংযুক্ত" },
                                         style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textPrimary,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
@@ -1030,13 +1245,16 @@ fun SettingsScreen(
                                     Text(
                                         text = if (isBengali) "অ্যাপ সেটিংস ও লিমিট:" else "Settings & Planner Limits:",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = if (isBengali) "অন্তর্ভুক্ত" else "Included",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = EmeraldPrimary
+                                        color = colors.positive,
+                                        textAlign = TextAlign.End
                                     )
                                 }
                             }
@@ -1048,21 +1266,27 @@ fun SettingsScreen(
                         else
                             "Existing data will not be erased. Compatible records will be merged safely without duplicates.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colors.textSecondary
                     )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
+                        if (isRestoringBackup) return@Button
                         val uri = pendingRestoreUri
+                        backupAnalysis = null
+                        pendingRestoreUri = null
                         if (uri != null) {
+                            isRestoringBackup = true
                             performRestore(uri)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    shape = RoundedCornerShape(AmarRadius.md),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_restore_now_button")
                 ) {
-                    Text(if (isBengali) "রিস্টোর করুন" else "Restore Now")
+                    Text(if (isBengali) "রিস্টোর করুন" else "Restore Now", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -1070,7 +1294,7 @@ fun SettingsScreen(
                     backupAnalysis = null
                     pendingRestoreUri = null
                 }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
             }
         )
@@ -1079,11 +1303,13 @@ fun SettingsScreen(
     restoreResult?.let { result ->
         AlertDialog(
             onDismissRequest = { restoreResult = null },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             icon = {
                 Icon(
                     imageVector = if (result.success) Icons.Default.CheckCircle else Icons.Default.Error,
                     contentDescription = null,
-                    tint = if (result.success) IncomeGreen else ExpenseRed,
+                    tint = if (result.success) colors.positive else colors.negative,
                     modifier = Modifier.size(40.dp)
                 )
             },
@@ -1094,26 +1320,29 @@ fun SettingsScreen(
                     } else {
                         if (isBengali) "রিস্টোর ব্যর্থ হয়েছে" else "Restore Failed"
                     },
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
                 if (result.success) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AmarSpacing.xs)) {
                         Text(
                             text = if (isBengali)
                                 "আপনার ব্যাকআপ ফাইল থেকে নিম্নোক্ত তথ্য সফলভাবে যুক্ত ও হালনাগাদ করা হয়েছে:"
                             else
                                 "The following records have been safely restored and merged into your application:",
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary
                         )
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(AmarRadius.md),
+                            color = colors.surfaceSubtle,
+                            border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(AmarSpacing.sm),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
@@ -1122,11 +1351,18 @@ fun SettingsScreen(
                                 ) {
                                     Text(
                                         text = if (isBengali) "পুনরুদ্ধারকৃত লেনদেন:" else "Transactions Restored:",
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "${result.transactionsRestored} (${if (isBengali) "ব্যক্তিগত: ${result.personalTransactionsRestored}, ব্যবসায়িক: ${result.businessTransactionsRestored}" else "Personal: ${result.personalTransactionsRestored}, Business: ${result.businessTransactionsRestored}"})",
-                                        fontWeight = FontWeight.Bold
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                                 Row(
@@ -1135,9 +1371,18 @@ fun SettingsScreen(
                                 ) {
                                     Text(
                                         text = if (isBengali) "কাস্টম খাত:" else "Categories Restored:",
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Text("${result.categoriesRestored}", fontWeight = FontWeight.Bold)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "${result.categoriesRestored}",
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        textAlign = TextAlign.End
+                                    )
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1145,9 +1390,60 @@ fun SettingsScreen(
                                 ) {
                                     Text(
                                         text = if (isBengali) "সঞ্চয় লক্ষ্য:" else "Savings Goals Restored:",
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Text("${result.goalsRestored}", fontWeight = FontWeight.Bold)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "${result.goalsRestored}",
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        textAlign = TextAlign.End
+                                    )
+                                }
+                                if (result.accountsRestored > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isBengali) "অ্যাকাউন্ট পুনরুদ্ধার:" else "Accounts Restored:",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "${result.accountsRestored}",
+                                            style = MaterialTheme.typography.bodySmall.tabular(),
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary,
+                                            textAlign = TextAlign.End
+                                        )
+                                    }
+                                }
+                                if (result.debtsRestored > 0 || result.repaymentsRestored > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isBengali) "ধার ও পরিশোধ:" else "Debts & Repayments:",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "${result.debtsRestored} (${result.repaymentsRestored})",
+                                            style = MaterialTheme.typography.bodySmall.tabular(),
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textPrimary,
+                                            textAlign = TextAlign.End
+                                        )
+                                    }
                                 }
                                 if (result.profileRestored) {
                                     Row(
@@ -1156,9 +1452,17 @@ fun SettingsScreen(
                                     ) {
                                         Text(
                                             text = if (isBengali) "প্রোফাইল ও ছবি:" else "Profile & Photo:",
-                                            style = MaterialTheme.typography.bodySmall
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        Text(if (isBengali) "পুনরুদ্ধারকৃত" else "Restored", fontWeight = FontWeight.Bold, color = IncomeGreen)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isBengali) "পুনরুদ্ধারকৃত" else "Restored",
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.positive,
+                                            textAlign = TextAlign.End
+                                        )
                                     }
                                 }
                                 if (result.settingsRestored) {
@@ -1168,9 +1472,17 @@ fun SettingsScreen(
                                     ) {
                                         Text(
                                             text = if (isBengali) "ব্যবহারকারী সেটিংস:" else "User Settings:",
-                                            style = MaterialTheme.typography.bodySmall
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        Text(if (isBengali) "হালনাগাদকৃত" else "Restored", fontWeight = FontWeight.Bold, color = IncomeGreen)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isBengali) "হালনাগাদকৃত" else "Restored",
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.positive,
+                                            textAlign = TextAlign.End
+                                        )
                                     }
                                 }
                                 if (result.smartSpendingRestored) {
@@ -1180,9 +1492,17 @@ fun SettingsScreen(
                                     ) {
                                         Text(
                                             text = if (isBengali) "স্মার্ট স্পেন্ডিং সীমা:" else "Smart Spending Limits:",
-                                            style = MaterialTheme.typography.bodySmall
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        Text(if (isBengali) "হালনাগাদকৃত" else "Restored", fontWeight = FontWeight.Bold, color = IncomeGreen)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isBengali) "হালনাগাদকৃত" else "Restored",
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.positive,
+                                            textAlign = TextAlign.End
+                                        )
                                     }
                                 }
                             }
@@ -1191,16 +1511,18 @@ fun SettingsScreen(
                 } else {
                     Text(
                         text = result.errorMessage
-                            ?: (if (isBengali) "অপ্রত্যাশিত কোনো ত্রুটি ঘটেছে" else "An unexpected error occurred during restore.")
+                            ?: (if (isBengali) "অপ্রত্যাশিত কোনো ত্রুটি ঘটেছে" else "An unexpected error occurred during restore."),
+                        color = colors.textSecondary
                     )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = { restoreResult = null },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                    shape = RoundedCornerShape(AmarRadius.md),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White)
                 ) {
-                    Text(if (isBengali) "ঠিক আছে" else "Done")
+                    Text(if (isBengali) "ঠিক আছে" else "Done", fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -1209,57 +1531,69 @@ fun SettingsScreen(
     backupError?.let { err ->
         AlertDialog(
             onDismissRequest = { backupError = null },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             icon = {
                 Icon(
                     imageVector = Icons.Default.Error,
                     contentDescription = null,
-                    tint = ExpenseRed,
+                    tint = colors.negative,
                     modifier = Modifier.size(36.dp)
                 )
             },
             title = {
                 Text(
                     text = if (isBengali) "ত্রুটি" else "Error",
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
                 )
             },
             text = {
-                Text(text = err, style = MaterialTheme.typography.bodyMedium)
+                Text(text = err, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
             },
             confirmButton = {
                 TextButton(onClick = { backupError = null }) {
-                    Text(if (isBengali) "ঠিক আছে" else "OK")
+                    Text(if (isBengali) "ঠিক আছে" else "OK", color = colors.primary)
                 }
             }
         )
     }
 
     Scaffold(
+        containerColor = colors.surfaceCanvas,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (isBengali) "সেটিংস" else "Settings",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.testTag("settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = if (isBengali) "পেছনে যান" else "Back"
+            Column(modifier = Modifier.background(colors.surfaceCard)) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (isBengali) "সেটিংস" else "Settings",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onNavigateBack,
+                            modifier = Modifier.testTag("settings_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = if (isBengali) "পেছনে যান" else "Back",
+                                tint = colors.textPrimary
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = colors.surfaceCard
+                    )
                 )
-            )
+                HorizontalDivider(
+                    thickness = AmarBorderWidth.hairline,
+                    color = colors.borderSubtle
+                )
+            }
         }
     ) { innerPadding ->
         LazyColumn(
@@ -1267,8 +1601,8 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .testTag("settings_screen_scroll"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = AmarSpacing.md, vertical = AmarSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(AmarSpacing.md)
         ) {
             // Appearance Section
             item {
@@ -1276,8 +1610,10 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
                     Column {
                         SettingsOptionRow(
@@ -1304,8 +1640,10 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
                     SettingsOptionRow(
                         icon = Icons.Default.Language,
@@ -1314,10 +1652,19 @@ fun SettingsScreen(
                         trailingContent = {
                             Button(
                                 onClick = { viewModel.setLanguage(if (isBengali) "en" else "bn") },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary)
+                                shape = RoundedCornerShape(AmarRadius.md),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("settings_language_button")
                             ) {
-                                Text(if (isBengali) "English" else "বাংলা")
+                                Text(
+                                    text = if (isBengali) "English" else "বাংলা",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     )
@@ -1330,34 +1677,151 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
                     Column {
                         SettingsOptionRow(
                             icon = Icons.Default.NotificationsActive,
                             title = if (isBengali) "সব বিজ্ঞপ্তি" else "Push Notifications",
-                            subtitle = if (isBengali) "সিস্টেম ও আপডেট বিজ্ঞপ্তি পান" else "Allow in-app and system alerts",
+                            subtitle = when {
+                                !notificationsEnabled ->
+                                    if (isBengali) "সিস্টেম ও রিমাইন্ডার বিজ্ঞপ্তি বন্ধ আছে" else "System and reminder alerts turned off"
+                                !hasNotifPermission ->
+                                    if (isBengali) "বিজ্ঞপ্তির সিস্টেম অনুমতি প্রয়োজন" else "System notification permission required"
+                                else ->
+                                    if (isBengali) "সিস্টেম ও অ্যাপ বিজ্ঞপ্তি চালু আছে" else "Allow in-app and system alerts"
+                            },
                             trailingContent = {
                                 AmarSwitch(
                                     checked = notificationsEnabled,
-                                    onCheckedChange = { viewModel.toggleNotifications(it) }
+                                    onCheckedChange = { enable ->
+                                        if (enable &&
+                                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !ExpenseReminderScheduler.hasPostNotificationsPermission(context)
+                                        ) {
+                                            viewModel.toggleNotifications(true)
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            viewModel.toggleNotifications(enable)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("switch_push_notifications")
                                 )
                             }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
+                        val reminderSubtitle = when {
+                            !notificationsEnabled || !dailyReminder ->
+                                if (isBengali) "রিমাইন্ডার বন্ধ আছে" else "Reminder disabled"
+                            !hasNotifPermission ->
+                                if (isBengali) "রাত ৯টা — বিজ্ঞপ্তির অনুমতি প্রয়োজন" else "9:00 PM — Notification permission required"
+                            canExactAlarm ->
+                                if (isBengali) "প্রতিদিন রাত ৯টায় নির্ধারিত" else "Scheduled daily at 9:00 PM"
+                            else ->
+                                if (isBengali) "রাত ৯টার দিকে নির্ধারিত (সঠিক সময় অনুমতি নেই)" else "Scheduled around 9:00 PM (inexact mode)"
+                        }
                         SettingsOptionRow(
                             icon = Icons.Default.Alarm,
                             title = if (isBengali) "দৈনিক খরচ এন্ট্রি রিমাইন্ডার" else "Daily Expense Reminder",
-                            subtitle = if (isBengali) "প্রতিদিন রাত ৯টায় রিমাইন্ডার" else "Daily reminder at 9:00 PM",
+                            subtitle = reminderSubtitle,
                             trailingContent = {
                                 AmarSwitch(
                                     checked = dailyReminder,
-                                    onCheckedChange = { viewModel.toggleExpenseReminders(it) }
+                                    onCheckedChange = { enable ->
+                                        viewModel.toggleExpenseReminders(enable)
+                                        if (enable &&
+                                            notificationsEnabled &&
+                                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !ExpenseReminderScheduler.hasPostNotificationsPermission(context)
+                                        ) {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("switch_daily_expense_reminder")
                                 )
                             }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        if (notificationsEnabled && dailyReminder && !hasNotifPermission) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = AmarSpacing.md, vertical = AmarSpacing.xs),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AmarInfoBanner(
+                                    title = if (isBengali) "বিজ্ঞপ্তি অনুমতি অনুপস্থিত" else "Notification permission disabled",
+                                    message = if (isBengali)
+                                        "প্রতিদিন রাত ৯টার রিমাইন্ডার পেতে বিজ্ঞপ্তির অনুমতি দিন।"
+                                    else
+                                        "Allow notifications so your 9:00 PM expense reminder can be displayed.",
+                                    icon = Icons.Default.Warning,
+                                    accentColor = colors.warning
+                                )
+                                OutlinedButton(
+                                    onClick = requestOrOpenNotificationPermission,
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("btn_grant_notification_permission")
+                                ) {
+                                    Text(
+                                        text = if (isBengali) "বিজ্ঞপ্তির অনুমতি দিন" else "Allow Notifications",
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else if (notificationsEnabled && dailyReminder && !canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = AmarSpacing.md, vertical = AmarSpacing.xs),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AmarInfoBanner(
+                                    title = if (isBengali) "সঠিক সময়ে অ্যালার্ম অনুমতি বন্ধ" else "Exact alarm permission off",
+                                    message = if (isBengali)
+                                        "ঠিক রাত ৯:০০ টায় রিমাইন্ডার পেতে 'Alarms & reminders' অনুমতি দিন।"
+                                    else
+                                        "Grant 'Alarms & reminders' permission for exact 9:00 PM delivery.",
+                                    icon = Icons.Default.Alarm,
+                                    accentColor = colors.primary
+                                )
+                                OutlinedButton(
+                                    onClick = openExactAlarmSettings,
+                                    shape = RoundedCornerShape(AmarRadius.md),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("btn_allow_exact_alarm")
+                                ) {
+                                    Text(
+                                        text = if (isBengali) "সঠিক সময়ের অনুমতি দিন" else "Allow Exact Time",
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             icon = Icons.Default.Assessment,
                             title = if (isBengali) "মাসিক সারসংক্ষেপ রিপোর্ট" else "Monthly Summary Report",
@@ -1369,6 +1833,26 @@ fun SettingsScreen(
                                 )
                             }
                         )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
+                        Box(modifier = Modifier.testTag("settings_notification_center_row")) {
+                            SettingsOptionRow(
+                                icon = Icons.Default.Tune,
+                                title = if (isBengali) "বিজ্ঞপ্তি ও অটোমেশন সেন্টার" else "Notification & Automation Center",
+                                subtitle = if (isBengali) "বাজেট, ধার, সঞ্চয় ও নীরব সময় নিয়ন্ত্রণ" else "Quiet hours, budget, debt & goal rules",
+                                onClick = onNavigateToNotificationCenter,
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = colors.textTertiary
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1379,8 +1863,10 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
                     SettingsOptionRow(
                         icon = Icons.Default.Fingerprint,
@@ -1425,21 +1911,27 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
                     Column {
                         SettingsOptionRow(
                             icon = Icons.Default.FolderZip,
-                            iconTint = EmeraldPrimary,
+                            iconTint = colors.positive,
                             title = if (isBengali) "ব্যাকআপ (.ZIP)" else "Backup",
                             subtitle = if (isBengali) "ব্যক্তিগত ও বাণিজ্যিক সব লেনদেন, প্রোফাইল ও সেটিংস ZIP ফাইলে সংরক্ষণ করুন" else "Create a complete .ZIP backup of user data, profile, and settings",
                             onClick = { performBackup() }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             icon = Icons.Default.SettingsBackupRestore,
-                            iconTint = FintechPrimary,
+                            iconTint = colors.primary,
                             title = if (isBengali) "রিস্টোর (.ZIP)" else "Restore",
                             subtitle = if (isBengali) "পূর্ববর্তী ZIP ব্যাকআপ ফাইল থেকে ডেটা, প্রোফাইল ও সেটিংস পুনরুদ্ধার করুন" else "Restore data, profile, and preferences safely from an Amar Hishab .ZIP backup",
                             onClick = {
@@ -1456,8 +1948,10 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
                     Column {
                         SettingsOptionRow(
@@ -1466,14 +1960,22 @@ fun SettingsScreen(
                             subtitle = if (isBengali) "ফিল্টার ও তারিখ অনুসারে হিসাব এক্সপোর্ট করুন" else "Export statements with custom filters",
                             onClick = onNavigateToStatement
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             icon = Icons.Default.FileUpload,
                             title = if (isBengali) "ডেটা ইমপোর্ট (CSV / ZIP)" else "Import Transactions (CSV / ZIP)",
                             subtitle = if (isBengali) "বাইরের ফাইল থেকে হিসাব যোগ করুন" else "Import data with preview & duplicate protection",
                             onClick = onNavigateToImportData
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             icon = Icons.Default.Category,
                             title = if (isBengali) "কাস্টম খাত পরিচালনা" else "Manage Custom Categories",
@@ -1490,8 +1992,10 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
                     Column {
                         SettingsOptionRow(
@@ -1499,19 +2003,29 @@ fun SettingsScreen(
                             title = if (isBengali) "আপডেট চেক করুন" else "Check for Updates",
                             subtitle = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                             trailingContent = {
-                                TextButton(onClick = {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://amarhish.netlify.app/"))
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                if (isBengali) "ওয়েবসাইট খোলার মতো কোনো ব্রাউজার পাওয়া যায়নি" else "No browser available to open updates website"
-                                            )
+                                TextButton(
+                                    onClick = {
+                                        try {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://amarhish.netlify.app/"))
+                                            context.startActivity(intent)
+                                        } catch (e: Exception) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    if (isBengali) "ওয়েবসাইট খোলার মতো কোনো ব্রাউজার পাওয়া যায়নি" else "No browser available to open updates website"
+                                                )
+                                            }
                                         }
-                                    }
-                                }) {
-                                    Text(if (isBengali) "চেক করুন" else "Check Now", color = EmeraldPrimary, fontWeight = FontWeight.Bold)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text(
+                                        text = if (isBengali) "চেক করুন" else "Check Now",
+                                        color = colors.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             },
                             onClick = {
@@ -1527,7 +2041,11 @@ fun SettingsScreen(
                                 }
                             }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             icon = Icons.Default.NewReleases,
                             title = if (isBengali) "রিলিজ নোটস" else "Release Notes",
@@ -1544,8 +2062,10 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
                     Column {
                         SettingsOptionRow(
@@ -1554,7 +2074,11 @@ fun SettingsScreen(
                             subtitle = "AJ SRABON",
                             onClick = null
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             icon = Icons.Default.Email,
                             title = if (isBengali) "সাপোর্ট ইমেইল" else "Support Email",
@@ -1576,7 +2100,11 @@ fun SettingsScreen(
                                 }
                             }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             painter = painterResource(id = R.drawable.ic_facebook),
                             iconTint = Color.Unspecified,
@@ -1598,7 +2126,11 @@ fun SettingsScreen(
                                 }
                             }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             painter = painterResource(id = R.drawable.ic_telegram),
                             iconTint = Color.Unspecified,
@@ -1608,10 +2140,14 @@ fun SettingsScreen(
                                 isOpeningTelegram = true
                             }
                         )
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp)
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                            thickness = AmarBorderWidth.hairline,
+                            color = colors.borderSubtle
+                        )
                         SettingsOptionRow(
                             icon = Icons.Default.Favorite,
-                            iconTint = Color(0xFFEF4444),
+                            iconTint = colors.negative,
                             title = if (isBengali) "অনুদান ও সহায়তা (Donation)" else "Donation",
                             subtitle = if (isBengali) "বিকাশ ও নগদে অ্যাপের উন্নয়ন কাজে সহযোগিতা করুন" else "Support continuous app development via bKash or Nagad",
                             onClick = { showDonationDialog = true }
@@ -1621,7 +2157,7 @@ fun SettingsScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(AmarSpacing.md))
             }
         }
     }
@@ -1629,13 +2165,7 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsSectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp)
-    )
+    AmarSectionHeader(title = title)
 }
 
 @Composable
@@ -1648,15 +2178,16 @@ private fun SettingsOptionRow(
     onClick: (() -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
+    val colors = AmarTheme.colors
     val modifier = if (onClick != null) {
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = AmarSpacing.md, vertical = 14.dp)
     } else {
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = AmarSpacing.md, vertical = 14.dp)
     }
 
     Row(
@@ -1666,23 +2197,23 @@ private fun SettingsOptionRow(
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(CircleShape)
-                .background(EmeraldPrimary.copy(alpha = 0.12f)),
+                .clip(RoundedCornerShape(AmarRadius.md))
+                .background(colors.surfaceSubtle),
             contentAlignment = Alignment.Center
         ) {
             if (painter != null) {
                 Icon(
                     painter = painter,
                     contentDescription = null,
-                    tint = iconTint ?: EmeraldPrimary,
+                    tint = iconTint ?: colors.primary,
                     modifier = Modifier.size(22.dp)
                 )
             } else if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = iconTint ?: EmeraldPrimary,
-                    modifier = Modifier.size(22.dp)
+                    tint = iconTint ?: colors.primary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -1694,18 +2225,18 @@ private fun SettingsOptionRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = colors.textPrimary
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = colors.textSecondary
             )
         }
 
         if (trailingContent != null) {
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(AmarSpacing.xs))
             trailingContent()
         }
     }
@@ -1719,24 +2250,25 @@ private fun DonationNumberRow(
     context: Context,
     isBengali: Boolean
 ) {
+    val colors = AmarTheme.colors
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(AmarRadius.md),
         color = brandColor.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, brandColor.copy(alpha = 0.3f)),
+        border = BorderStroke(AmarBorderWidth.hairline, brandColor.copy(alpha = 0.3f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = AmarSpacing.sm, vertical = AmarSpacing.xs),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(AmarRadius.sm),
                     color = brandColor,
-                    modifier = Modifier.padding(end = 8.dp)
+                    modifier = Modifier.padding(end = AmarSpacing.xs)
                 ) {
                     Text(
                         text = provider,
@@ -1748,9 +2280,9 @@ private fun DonationNumberRow(
                 }
                 Text(
                     text = number,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = colors.textPrimary
                 )
             }
             IconButton(
@@ -1763,7 +2295,7 @@ private fun DonationNumberRow(
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
                 },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.ContentCopy,

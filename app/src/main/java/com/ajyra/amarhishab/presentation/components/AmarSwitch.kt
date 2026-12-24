@@ -28,7 +28,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.ajyra.amarhishab.ui.theme.FintechPrimary
+import com.ajyra.amarhishab.ui.theme.AmarTheme
 
 /**
  * Premium, minimal Material-style animated toggle switch for Amar Hishab.
@@ -61,11 +61,11 @@ fun AmarSwitch(
         label = "amar_switch_thumb_offset"
     )
 
-    // Palette adaptations
-    val activeTrackColor = FintechPrimary
-    val inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+    val colors = AmarTheme.colors
+    val activeTrackColor = colors.primary
+    val inactiveTrackColor = colors.surfaceSubtle
     val activeThumbColor = Color.White
-    val inactiveThumbColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val inactiveThumbColor = colors.textSecondary
 
     val trackColor by animateColorAsState(
         targetValue = if (checked) activeTrackColor else inactiveTrackColor,
@@ -80,7 +80,7 @@ fun AmarSwitch(
     )
 
     val borderColor by animateColorAsState(
-        targetValue = if (checked) activeTrackColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+        targetValue = if (checked) activeTrackColor else colors.borderStrong,
         animationSpec = tween(durationMillis = animDuration, easing = animEasing),
         label = "amar_switch_border_color"
     )

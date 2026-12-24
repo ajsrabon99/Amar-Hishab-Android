@@ -31,13 +31,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -78,26 +81,36 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ajyra.amarhishab.R
+import com.ajyra.amarhishab.data.local.CategoryManager
+import com.ajyra.amarhishab.data.repository.FinancialAccountRepository
 import com.ajyra.amarhishab.model.AccountType
 import com.ajyra.amarhishab.model.CategoryExpense
 import com.ajyra.amarhishab.presentation.components.AccountBalancePill
+import com.ajyra.amarhishab.presentation.components.AmarSectionHeader
+import com.ajyra.amarhishab.presentation.components.CarryForwardVarianceBanner
+import com.ajyra.amarhishab.presentation.components.DashboardFinancialBreakdownCharts
 import com.ajyra.amarhishab.presentation.components.DashboardSkeleton
 import com.ajyra.amarhishab.presentation.components.EmptyStateView
 import com.ajyra.amarhishab.presentation.components.HeroBalanceCard
 import com.ajyra.amarhishab.presentation.components.SmartSpendingCard
+import com.ajyra.amarhishab.presentation.components.StartIoBanner
 import com.ajyra.amarhishab.presentation.components.TransactionRowItem
+import com.ajyra.amarhishab.presentation.components.WalletHoldingsNoticeCard
+import com.ajyra.amarhishab.presentation.components.WorkspaceSwitcher
 import com.ajyra.amarhishab.presentation.viewmodel.DashboardViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.SmartSpendingViewModel
-import com.ajyra.amarhishab.ui.theme.EmeraldPrimary
-import com.ajyra.amarhishab.ui.theme.ExpenseRed
-import com.ajyra.amarhishab.ui.theme.FintechPrimary
-import com.ajyra.amarhishab.ui.theme.IncomeGreen
+import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
+import com.ajyra.amarhishab.ui.theme.AmarRadius
+import com.ajyra.amarhishab.ui.theme.AmarTheme
+import com.ajyra.amarhishab.ui.theme.tabular
 import com.ajyra.amarhishab.utils.CurrencyFormatter
+import com.ajyra.amarhishab.utils.MoneyMath
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,11 +130,22 @@ fun HomeScreen(
     onNavigateToSmartSpending: () -> Unit = {},
     onNavigateToAddTransaction: (isExpense: Boolean) -> Unit,
     onNavigateToTransfer: () -> Unit,
-    onNavigateToTransactions: () -> Unit
+    onNavigateToTransactions: () -> Unit,
+    onNavigateToAccounts: () -> Unit = {},
+    onNavigateToAccountDetail: (String) -> Unit = {},
+    onNavigateToAddAccount: () -> Unit = {},
+    onNavigateToDebtDashboard: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val categoryManager = remember { CategoryManager.getInstance(context) }
     val summary by dashboardViewModel.summary.collectAsState()
+    val activeAccountBalances by dashboardViewModel.activeAccountBalances.collectAsState()
+    val debtOverview by dashboardViewModel.debtOverview.collectAsState()
+    val activePeriod by dashboardViewModel.activePeriod.collectAsState()
+    val hasCarryForwardVariance by dashboardViewModel.hasCarryForwardVariance.collectAsState()
     val monthlyComparison by dashboardViewModel.monthlyComparison.collectAsState()
     val recentTransactions by dashboardViewModel.recentTransactions.collectAsState()
+    val categoryIncomes by dashboardViewModel.categoryIncomes.collectAsState()
     val categoryExpenses by dashboardViewModel.categoryExpenses.collectAsState()
     val activeGoal by dashboardViewModel.activeSavingsGoal.collectAsState()
     val isRefreshing by dashboardViewModel.isRefreshing.collectAsState()
@@ -153,127 +177,139 @@ fun HomeScreen(
         }
     }
 
+    val colors = AmarTheme.colors
+
     Scaffold(
+        containerColor = colors.surfaceCanvas,
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showWorkspaceSwitchDialog = true }
-                            .testTag("dashboard_profile_avatar")
-                    ) {
-                        if (avatarBitmap != null) {
-                            Image(
-                                bitmap = avatarBitmap.asImageBitmap(),
-                                contentDescription = "Profile Photo",
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(id = R.drawable.amar_hishab_icon),
-                                contentDescription = "Amar Hishab Logo",
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(AmarRadius.sm))
+                                .clickable { showWorkspaceSwitchDialog = true }
+                                .testTag("dashboard_profile_avatar")
+                        ) {
+                            if (avatarBitmap != null) {
+                                Image(
+                                    bitmap = avatarBitmap.asImageBitmap(),
+                                    contentDescription = "Profile Photo",
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(id = R.drawable.amar_hishab_icon),
+                                    contentDescription = "Amar Hishab Logo",
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = if (activeWorkspace == com.ajyra.amarhishab.model.Workspace.BUSINESS) {
+                                            if (isBengali) "ব্যবসায়িক হিসাব" else "Business Account"
+                                        } else {
+                                            currentUser?.displayName?.ifBlank { null } ?: (if (isBengali) "ব্যক্তিগত হিসাব" else "Personal Account")
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Switch Account",
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Text(
                                     text = if (activeWorkspace == com.ajyra.amarhishab.model.Workspace.BUSINESS) {
-                                        if (isBengali) "ব্যবসায়িক হিসাব" else "Business Account"
+                                        if (isBengali) "ব্যবসায়িক ড্যাশবোর্ড" else "Business Dashboard"
                                     } else {
-                                        currentUser?.displayName?.ifBlank { null } ?: (if (isBengali) "ব্যক্তিগত হিসাব" else "Personal Account")
+                                        if (isBengali) "ব্যক্তিগত ড্যাশবোর্ড" else "Personal Dashboard"
                                     },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EmeraldPrimary
-                                )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Switch Account",
-                                    tint = EmeraldPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary
                                 )
                             }
-                            Text(
-                                text = if (activeWorkspace == com.ajyra.amarhishab.model.Workspace.BUSINESS) {
-                                    if (isBengali) "ব্যবসায়িক ড্যাশবোর্ড" else "Business Dashboard"
-                                } else {
-                                    if (isBengali) "ব্যক্তিগত ড্যাশবোর্ড" else "Personal Dashboard"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { dashboardViewModel.refresh() },
-                        modifier = Modifier.testTag("dashboard_refresh_button")
-                    ) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = EmeraldPrimary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = if (isBengali) "রিফ্রেশ" else "Refresh",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { dashboardViewModel.refresh() },
+                            modifier = Modifier.testTag("dashboard_refresh_button")
+                        ) {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(19.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = if (isBengali) "রিফ্রেশ" else "Refresh",
+                                    tint = colors.textSecondary
+                                )
+                            }
                         }
-                    }
 
-                    IconButton(
-                        onClick = onNavigateToNotifications,
-                        modifier = Modifier.testTag("dashboard_notifications_button")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (unreadNotificationCount > 0) {
-                                    Badge(
-                                        containerColor = EmeraldPrimary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ) {
-                                        Text(text = if (unreadNotificationCount > 9) "9+" else unreadNotificationCount.toString())
+                        IconButton(
+                            onClick = onNavigateToNotifications,
+                            modifier = Modifier.testTag("dashboard_notifications_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadNotificationCount > 0) {
+                                        Badge(
+                                            containerColor = colors.primary,
+                                            contentColor = Color.White
+                                        ) {
+                                            Text(text = if (unreadNotificationCount > 9) "9+" else unreadNotificationCount.toString())
+                                        }
                                     }
                                 }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = if (isBengali) "বিজ্ঞপ্তি" else "Notifications",
+                                    tint = colors.textSecondary
+                                )
                             }
+                        }
+
+                        IconButton(
+                            onClick = onNavigateToSettings,
+                            modifier = Modifier.testTag("dashboard_settings_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = if (isBengali) "বিজ্ঞপ্তি" else "Notifications",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = if (isBengali) "সেটিংস" else "Settings",
+                                tint = colors.textSecondary
                             )
                         }
-                    }
-
-                    IconButton(
-                        onClick = onNavigateToSettings,
-                        modifier = Modifier.testTag("dashboard_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = if (isBengali) "সেটিংস" else "Settings",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = colors.surfaceCanvas
+                    )
                 )
-            )
+                HorizontalDivider(
+                    thickness = AmarBorderWidth.hairline,
+                    color = colors.borderSubtle
+                )
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
@@ -294,9 +330,21 @@ fun HomeScreen(
                         .fillMaxSize()
                         .testTag("home_screen_scroll"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-            // Hero Balance Card with Balance Hiding
+            // Immediate One-Tap Personal / Business Workspace Switcher
+            item {
+                WorkspaceSwitcher(
+                    activeWorkspace = activeWorkspace,
+                    isBengali = isBengali,
+                    onSelectWorkspace = { target -> dashboardViewModel.switchWorkspace(target) },
+                    compact = true,
+                    personalTestTag = "home_workspace_switch_personal",
+                    businessTestTag = "home_workspace_switch_business"
+                )
+            }
+
+            // Midnight Balance Card (100% Preserved Visual Design)
             item {
                 HeroBalanceCard(
                     totalBalance = summary.totalBalance,
@@ -307,8 +355,21 @@ fun HomeScreen(
                     onToggleHideBalance = { dashboardViewModel.toggleBalanceVisibility() },
                     onIncomeClick = { onNavigateToAddTransaction(false) },
                     onExpenseClick = { onNavigateToAddTransaction(true) },
-                    onTransferClick = onNavigateToTransfer
+                    onTransferClick = onNavigateToTransfer,
+                    openingBalance = summary.openingBalance,
+                    activePeriodLabel = summary.activePeriodLabel,
+                    periodStartDate = activePeriod?.startDate ?: "",
+                    isMultiMonthContinued = summary.isMultiMonthContinued
                 )
+            }
+
+            if (hasCarryForwardVariance) {
+                item {
+                    CarryForwardVarianceBanner(
+                        varianceAmount = summary.carryForwardVariance,
+                        isBengali = isBengali
+                    )
+                }
             }
 
             // Quick Tools Hub (Savings Goals, Statement, Import)
@@ -324,33 +385,34 @@ fun HomeScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .defaultMinSize(minHeight = 92.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .defaultMinSize(minHeight = 84.dp)
+                            .clip(RoundedCornerShape(AmarRadius.lg))
                             .clickable { onNavigateToSavingsGoals() }
                             .testTag("quick_tool_savings_goals"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        shape = RoundedCornerShape(AmarRadius.lg),
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(FintechPrimary.copy(alpha = 0.12f)),
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(AmarRadius.md))
+                                    .background(colors.primarySubtle),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Savings,
                                     contentDescription = null,
-                                    tint = FintechPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
@@ -358,7 +420,8 @@ fun HomeScreen(
                                 text = if (isBengali) "সঞ্চয় লক্ষ্য" else "Goals",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                color = colors.textPrimary,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
@@ -370,33 +433,34 @@ fun HomeScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .defaultMinSize(minHeight = 92.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .defaultMinSize(minHeight = 84.dp)
+                            .clip(RoundedCornerShape(AmarRadius.lg))
                             .clickable { onNavigateToStatement() }
                             .testTag("quick_tool_statement"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        shape = RoundedCornerShape(AmarRadius.lg),
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(EmeraldPrimary.copy(alpha = 0.12f)),
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(AmarRadius.md))
+                                    .background(colors.accentTealSubtle),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.PictureAsPdf,
                                     contentDescription = null,
-                                    tint = EmeraldPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = colors.accentTeal,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
@@ -404,7 +468,8 @@ fun HomeScreen(
                                 text = if (isBengali) "স্টেটমেন্ট" else "Statement",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                color = colors.textPrimary,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
@@ -416,33 +481,34 @@ fun HomeScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .defaultMinSize(minHeight = 92.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .defaultMinSize(minHeight = 84.dp)
+                            .clip(RoundedCornerShape(AmarRadius.lg))
                             .clickable { onNavigateToImportData() }
                             .testTag("quick_tool_import"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        shape = RoundedCornerShape(AmarRadius.lg),
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(AmarRadius.md))
+                                    .background(colors.infoSubtle),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.FileUpload,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = colors.info,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
@@ -450,7 +516,8 @@ fun HomeScreen(
                                 text = if (isBengali) "ইমপোর্ট" else "Import",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                color = colors.textPrimary,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
@@ -478,63 +545,74 @@ fun HomeScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(AmarRadius.lg))
                             .clickable { onNavigateToSavingsGoals() }
                             .testTag("dashboard_active_savings_goal"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, FintechPrimary.copy(alpha = 0.35f))
+                        shape = RoundedCornerShape(AmarRadius.lg),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(FintechPrimary.copy(alpha = 0.15f)),
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(AmarRadius.md))
+                                            .background(colors.primarySubtle),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Savings,
                                             contentDescription = null,
-                                            tint = FintechPrimary,
-                                            modifier = Modifier.size(16.dp)
+                                            tint = colors.primary,
+                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
                                     Text(
                                         text = goal.name,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = colors.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
+                                Spacer(modifier = Modifier.width(8.dp))
+
                                 if (goal.isCompleted) {
-                                    androidx.compose.material3.Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = IncomeGreen.copy(alpha = 0.15f)
+                                    Surface(
+                                        shape = RoundedCornerShape(AmarRadius.sm),
+                                        color = colors.positiveSubtle
                                     ) {
                                         Text(
                                             text = if (isBengali) "লক্ষ্য অর্জিত" else "Goal Completed",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = IncomeGreen,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            color = colors.positive,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
                                 } else {
                                     val percentStr = String.format("%.0f", goal.progressPercentage)
                                     Text(
                                         text = "${if (isBengali) CurrencyFormatter.toBengaliDigits(percentStr) else percentStr}%",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.tabular(),
                                         fontWeight = FontWeight.Bold,
-                                        color = FintechPrimary
+                                        color = colors.primary,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -547,8 +625,8 @@ fun HomeScreen(
                                     .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(CircleShape),
-                                color = if (goal.isCompleted) IncomeGreen else FintechPrimary,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                color = if (goal.isCompleted) colors.positive else colors.primary,
+                                trackColor = colors.surfaceSubtle
                             )
 
                             Spacer(modifier = Modifier.height(8.dp))
@@ -560,12 +638,14 @@ fun HomeScreen(
                             ) {
                                 Text(
                                     text = "${CurrencyFormatter.format(goal.savedAmount, isBengali)} / ${CurrencyFormatter.format(goal.targetAmount, isBengali)}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.weight(1f)
                                 )
 
                                 if (!goal.isCompleted) {
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     val reqMonthly = goal.getRequiredMonthly(daysRemaining)
                                     Text(
                                         text = if (isOverdue) {
@@ -574,9 +654,10 @@ fun HomeScreen(
                                             if (isBengali) "মাসিক: ~${CurrencyFormatter.format(reqMonthly, true)}"
                                             else "Req: ~${CurrencyFormatter.format(reqMonthly, false)}/mo"
                                         },
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isOverdue) ExpenseRed else FintechPrimary
+                                        color = if (isOverdue) colors.negative else colors.primary,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -588,38 +669,171 @@ fun HomeScreen(
             // Accounts breakdown horizontal scroll
             item {
                 Column {
-                    Text(
-                        text = if (isBengali) "অ্যাকাউন্ট ব্যালেন্স" else "Accounts",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isBengali) "অ্যাকাউন্ট ব্যালেন্স" else "Accounts",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = onNavigateToAddAccount,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("home_add_account_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.primary
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = if (isBengali) "নতুন" else "Add",
+                                    color = colors.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            TextButton(
+                                onClick = onNavigateToAccounts,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("home_manage_accounts_button")
+                            ) {
+                                Text(
+                                    text = if (isBengali) "পরিচালনা" else "Manage",
+                                    color = colors.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AccountBalancePill(
-                            accountType = AccountType.CASH,
-                            balance = summary.cashBalance,
+                        if (activeAccountBalances.isNotEmpty()) {
+                            activeAccountBalances.forEach { accSummary ->
+                                AccountBalancePill(
+                                    summary = accSummary,
+                                    isBengali = isBengali,
+                                    onClick = { onNavigateToAccountDetail(accSummary.account.id) }
+                                )
+                            }
+                        } else {
+                            AccountBalancePill(
+                                accountType = AccountType.CASH,
+                                balance = summary.cashBalance,
+                                isBengali = isBengali
+                            )
+                            AccountBalancePill(
+                                accountType = AccountType.BANK,
+                                balance = summary.bankBalance,
+                                isBengali = isBengali
+                            )
+                            AccountBalancePill(
+                                accountType = AccountType.BKASH,
+                                balance = summary.bkashBalance,
+                                isBengali = isBengali
+                            )
+                            AccountBalancePill(
+                                accountType = AccountType.NAGAD,
+                                balance = summary.nagadBalance,
+                                isBengali = isBengali
+                            )
+                        }
+                    }
+                    if (MoneyMath.toPoisha(summary.actualWalletTotal) != MoneyMath.toPoisha(summary.totalBalance)) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        WalletHoldingsNoticeCard(
+                            actualWalletTotal = summary.actualWalletTotal,
                             isBengali = isBengali
                         )
-                        AccountBalancePill(
-                            accountType = AccountType.BANK,
-                            balance = summary.bankBalance,
-                            isBengali = isBengali
-                        )
-                        AccountBalancePill(
-                            accountType = AccountType.BKASH,
-                            balance = summary.bkashBalance,
-                            isBengali = isBengali
-                        )
-                        AccountBalancePill(
-                            accountType = AccountType.NAGAD,
-                            balance = summary.nagadBalance,
-                            isBengali = isBengali
+                    }
+                }
+            }
+
+            // Debt & Lending quick overview banner
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AmarRadius.lg))
+                        .clickable { onNavigateToDebtDashboard() }
+                        .testTag("home_debt_overview_card"),
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(AmarRadius.md))
+                                .background(colors.primarySubtle),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Handshake,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isBengali) "ধার ও পাওনা" else "Debt & Lending",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
+                            )
+                            val hasDebtActivity = MoneyMath.toPoisha(debtOverview.receivableRemaining) > 0L ||
+                                MoneyMath.toPoisha(debtOverview.payableRemaining) > 0L
+                            Text(
+                                text = if (hasDebtActivity) {
+                                    if (isBengali) {
+                                        "পাওনা: ${CurrencyFormatter.format(debtOverview.receivableRemaining, true)} • দেনা: ${CurrencyFormatter.format(debtOverview.payableRemaining, true)}"
+                                    } else {
+                                        "Receivable: ${CurrencyFormatter.format(debtOverview.receivableRemaining, false)} • Payable: ${CurrencyFormatter.format(debtOverview.payableRemaining, false)}"
+                                    }
+                                } else {
+                                    if (isBengali) "টাকা ধার দেওয়া ও নেওয়ার হিসাব আলাদাভাবে রাখুন" else "Track money lent and borrowed separately from income"
+                                },
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.textTertiary
                         )
                     }
                 }
@@ -627,16 +841,15 @@ fun HomeScreen(
 
             // Net Cash Flow Health Card
             item {
-                val netFlow = summary.totalIncome - summary.totalExpense
-                val savingsRate = if (summary.totalIncome > 0) {
-                    ((netFlow / summary.totalIncome) * 100).coerceIn(0.0, 100.0).toInt()
-                } else 0
+                val netFlow = summary.totalSaved
+                val savingsRate = summary.savingsRate.coerceIn(0.0, 100.0).toInt()
 
-                androidx.compose.material3.Card(
+                Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
@@ -646,14 +859,15 @@ fun HomeScreen(
                         ) {
                             Text(
                                 text = if (isBengali) "ক্যাশ ফ্লো স্ট্যাটাস" else "Cash Flow Overview",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = colors.textSecondary,
+                                modifier = Modifier.weight(1f)
                             )
-                            androidx.compose.material3.Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (netFlow >= 0) com.ajyra.amarhishab.ui.theme.IncomeGreen.copy(alpha = 0.15f)
-                                        else com.ajyra.amarhishab.ui.theme.ExpenseRed.copy(alpha = 0.15f)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(AmarRadius.sm),
+                                color = if (netFlow >= 0) colors.positiveSubtle else colors.negativeSubtle
                             ) {
                                 Text(
                                     text = if (netFlow >= 0) {
@@ -663,8 +877,10 @@ fun HomeScreen(
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (netFlow >= 0) com.ajyra.amarhishab.ui.theme.IncomeGreen else com.ajyra.amarhishab.ui.theme.ExpenseRed,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    color = if (netFlow >= 0) colors.positive else colors.negative,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
@@ -676,45 +892,64 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Bottom
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (isBengali) "নিট ক্যাশ ফ্লো" else "Net Savings",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                                 Text(
-                                    text = com.ajyra.amarhishab.utils.CurrencyFormatter.format(netFlow, isBengali),
-                                    style = MaterialTheme.typography.titleLarge,
+                                    text = CurrencyFormatter.format(netFlow, isBengali),
+                                    style = MaterialTheme.typography.titleLarge.tabular(),
                                     fontWeight = FontWeight.Bold,
-                                    color = if (netFlow >= 0) com.ajyra.amarhishab.ui.theme.IncomeGreen else com.ajyra.amarhishab.ui.theme.ExpenseRed
+                                    color = if (netFlow >= 0) colors.positive else colors.negative,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
 
                             if (summary.totalIncome > 0) {
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (isBengali) "সঞ্চয় হার: ${com.ajyra.amarhishab.utils.CurrencyFormatter.toBengaliDigits(savingsRate.toString())}%"
+                                    text = if (isBengali) "সঞ্চয় হার: ${CurrencyFormatter.toBengaliDigits(savingsRate.toString())}%"
                                            else "Savings Rate: $savingsRate%",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary,
+                                    softWrap = false
                                 )
                             }
                         }
 
                         if (summary.totalIncome > 0) {
                             Spacer(modifier = Modifier.height(10.dp))
-                            androidx.compose.material3.LinearProgressIndicator(
+                            LinearProgressIndicator(
                                 progress = { (savingsRate / 100f) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(RoundedCornerShape(3.dp)),
-                                color = com.ajyra.amarhishab.ui.theme.FintechPrimary,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                color = colors.primary,
+                                trackColor = colors.surfaceSubtle
                             )
                         }
                     }
                 }
+            }
+
+            // Side-by-Side Income & Expense Donut Breakdown Charts
+            item {
+                DashboardFinancialBreakdownCharts(
+                    totalIncome = summary.totalIncome,
+                    totalExpense = summary.totalExpense,
+                    categoryIncomes = categoryIncomes,
+                    categoryExpenses = categoryExpenses,
+                    isBalanceHidden = isBalanceHidden,
+                    isBengali = isBengali,
+                    resolveCategoryName = { categoryKey ->
+                        categoryManager.getCategoryDisplayName(categoryKey, isBengali)
+                    }
+                )
             }
 
             // Monthly Comparison Section (This Month vs Previous Month)
@@ -723,10 +958,10 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dashboard_monthly_comparison"),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    shape = RoundedCornerShape(AmarRadius.lg),
+                    border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                    colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
@@ -734,45 +969,56 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(FintechPrimary.copy(alpha = 0.12f)),
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(AmarRadius.md))
+                                        .background(colors.primarySubtle),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                                         contentDescription = null,
-                                        tint = FintechPrimary,
+                                        tint = colors.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = if (isBengali) "মাসিক তুলনা" else "Monthly Comparison",
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = if (isBengali) "চলতি বনাম পূর্ববর্তী মাস" else "This Month vs Previous Month",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                             if (monthlyComparison.thisMonthTxCount > 0 || monthlyComparison.prevMonthTxCount > 0) {
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    shape = RoundedCornerShape(AmarRadius.sm),
+                                    color = colors.surfaceSubtle
                                 ) {
                                     Text(
                                         text = if (isBengali) "${monthlyComparison.thisMonthTxCount} টি লেনদেন" else "${monthlyComparison.thisMonthTxCount} txns",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -780,7 +1026,6 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        // Income Comparison Row
                         MonthlyComparisonRow(
                             title = if (isBengali) "আয়" else "Income",
                             thisMonthAmount = monthlyComparison.thisMonthIncome,
@@ -791,10 +1036,9 @@ fun HomeScreen(
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+                        HorizontalDivider(color = colors.borderSubtle)
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Expense Comparison Row
                         MonthlyComparisonRow(
                             title = if (isBengali) "ব্যয়" else "Expense",
                             thisMonthAmount = monthlyComparison.thisMonthExpense,
@@ -805,42 +1049,46 @@ fun HomeScreen(
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+                        HorizontalDivider(color = colors.borderSubtle)
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Net Remaining
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (isBengali) "অবশিষ্ট সঞ্চয়" else "Net Remaining",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                                 Text(
                                     text = CurrencyFormatter.format(monthlyComparison.thisMonthNet, isBengali),
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
                                     fontWeight = FontWeight.Bold,
-                                    color = if (monthlyComparison.thisMonthNet >= 0) IncomeGreen else ExpenseRed
+                                    color = if (monthlyComparison.thisMonthNet >= 0) colors.positive else colors.negative,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
                                     text = if (isBengali) "পূর্বের মাস: ${CurrencyFormatter.format(monthlyComparison.prevMonthNet, true)}"
                                     else "Prev Month: ${CurrencyFormatter.format(monthlyComparison.prevMonthNet, false)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = colors.textSecondary,
+                                    softWrap = false
                                 )
                                 val netSign = if (monthlyComparison.netChangePct > 0) "+" else ""
-                                val netColor = if (monthlyComparison.thisMonthNet >= monthlyComparison.prevMonthNet) IncomeGreen else ExpenseRed
+                                val netColor = if (monthlyComparison.thisMonthNet >= monthlyComparison.prevMonthNet) colors.positive else colors.negative
                                 Text(
                                     text = "$netSign${String.format("%.1f", monthlyComparison.netChangePct)}%",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
                                     fontWeight = FontWeight.Bold,
-                                    color = netColor
+                                    color = netColor,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -855,8 +1103,10 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("dashboard_expense_summary_card"),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        shape = RoundedCornerShape(AmarRadius.lg),
+                        border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -867,18 +1117,21 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(ExpenseRed.copy(alpha = 0.12f)),
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(AmarRadius.md))
+                                            .background(colors.negativeSubtle),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.PieChart,
                                             contentDescription = null,
-                                            tint = ExpenseRed,
+                                            tint = colors.negative,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -887,22 +1140,25 @@ fun HomeScreen(
                                         text = if (isBengali) "ব্যয় বিবরণী" else "Expense Summary",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = CurrencyFormatter.format(summary.totalExpense, isBengali),
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
                                     fontWeight = FontWeight.Bold,
-                                    color = ExpenseRed
+                                    color = colors.negative,
+                                    softWrap = false
                                 )
                             }
 
-                            // Show top categories
                             categoryExpenses.take(5).forEach { catExpense ->
                                 val percentStr = String.format("%.1f", catExpense.percentage)
                                 val displayPercent = if (isBengali) CurrencyFormatter.toBengaliDigits(percentStr) else percentStr
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -912,13 +1168,18 @@ fun HomeScreen(
                                             text = catExpense.category,
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = "${CurrencyFormatter.format(catExpense.amount, isBengali)} ($displayPercent%)",
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.bodySmall.tabular(),
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = colors.textSecondary,
+                                            softWrap = false
                                         )
                                     }
                                     LinearProgressIndicator(
@@ -927,8 +1188,8 @@ fun HomeScreen(
                                             .fillMaxWidth()
                                             .height(6.dp)
                                             .clip(CircleShape),
-                                        color = ExpenseRed,
-                                        trackColor = ExpenseRed.copy(alpha = 0.15f)
+                                        color = colors.negative,
+                                        trackColor = colors.surfaceSubtle
                                     )
                                 }
                             }
@@ -939,28 +1200,12 @@ fun HomeScreen(
 
             // Recent Transactions header
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isBengali) "সাম্প্রতিক লেনদেন" else "Recent Transactions",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    TextButton(
-                        onClick = onNavigateToTransactions,
-                        modifier = Modifier.testTag("home_view_all_transactions")
-                    ) {
-                        Text(
-                            text = if (isBengali) "সব দেখুন" else "View All",
-                            color = EmeraldPrimary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+                AmarSectionHeader(
+                    title = if (isBengali) "সাম্প্রতিক লেনদেন" else "Recent Transactions",
+                    actionLabel = if (isBengali) "সব দেখুন" else "View All",
+                    actionModifier = Modifier.testTag("home_view_all_transactions"),
+                    onActionClick = onNavigateToTransactions
+                )
             }
 
             // Recent Transactions List
@@ -977,13 +1222,24 @@ fun HomeScreen(
                     )
                 }
             } else {
+                val accountList = activeAccountBalances.map { it.account }
                 items(recentTransactions, key = { it.id }) { transaction ->
+                    val accLabel = FinancialAccountRepository.resolveAccountDisplayName(
+                        transaction.accountCode,
+                        accountList,
+                        isBengali
+                    )
                     TransactionRowItem(
                         transaction = transaction,
                         isBengali = isBengali,
-                        onClick = onNavigateToTransactions
+                        onClick = onNavigateToTransactions,
+                        accountDisplayName = accLabel
                     )
                 }
+            }
+
+            item {
+                StartIoBanner(modifier = Modifier.testTag("startio_banner_home"))
             }
 
             item {
@@ -997,19 +1253,22 @@ fun HomeScreen(
     if (showWorkspaceSwitchDialog) {
         AlertDialog(
             onDismissRequest = { showWorkspaceSwitchDialog = false },
+            containerColor = colors.surfaceCard,
+            shape = RoundedCornerShape(AmarRadius.xl),
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.AccountBalance,
                         contentDescription = null,
-                        tint = EmeraldPrimary,
-                        modifier = Modifier.size(24.dp)
+                        tint = colors.primary,
+                        modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (isBengali) "হিসাবের ধরন পরিবর্তন" else "Switch Workspace",
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.textPrimary
                     )
                 }
             },
@@ -1021,27 +1280,26 @@ fun HomeScreen(
                         else
                             "Personal and Business accounts remain strictly separate. Each workspace maintains its own isolated balances and records.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = colors.textSecondary
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // Personal Account Card
                     val isPersonalSelected = activeWorkspace == com.ajyra.amarhishab.model.Workspace.PERSONAL
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(AmarRadius.lg))
                             .clickable {
                                 dashboardViewModel.switchWorkspace(com.ajyra.amarhishab.model.Workspace.PERSONAL)
                                 showWorkspaceSwitchDialog = false
                             }
                             .testTag("switch_to_personal_workspace"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(AmarRadius.lg),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isPersonalSelected) EmeraldPrimary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface
+                            containerColor = if (isPersonalSelected) colors.primarySubtle else colors.surfaceElevated
                         ),
-                        border = if (isPersonalSelected) BorderStroke(1.5.dp, EmeraldPrimary) else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                        border = if (isPersonalSelected) BorderStroke(AmarBorderWidth.focused, colors.primary) else BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle)
                     ) {
                         Row(
                             modifier = Modifier
@@ -1052,15 +1310,15 @@ fun HomeScreen(
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isPersonalSelected) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant),
+                                    .clip(RoundedCornerShape(AmarRadius.md))
+                                    .background(if (isPersonalSelected) colors.primary else colors.surfaceSubtle),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Person,
                                     contentDescription = null,
-                                    tint = if (isPersonalSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = if (isPersonalSelected) Color.White else colors.textSecondary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
@@ -1069,41 +1327,40 @@ fun HomeScreen(
                                     text = if (isBengali) "ব্যক্তিগত হিসাব" else "Personal Account",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isPersonalSelected) EmeraldPrimary else MaterialTheme.colorScheme.onSurface
+                                    color = if (isPersonalSelected) colors.primary else colors.textPrimary
                                 )
                                 Text(
                                     text = if (isBengali) "দৈনন্দিন খরচ, ব্যক্তিগত সঞ্চয় ও বাজেট" else "Personal expenses, savings & daily budget",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                             }
                             if (isPersonalSelected) {
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Active",
-                                    tint = EmeraldPrimary,
+                                    tint = colors.primary,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
                     }
 
-                    // Business Account Card
                     val isBusinessSelected = activeWorkspace == com.ajyra.amarhishab.model.Workspace.BUSINESS
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(AmarRadius.lg))
                             .clickable {
                                 dashboardViewModel.switchWorkspace(com.ajyra.amarhishab.model.Workspace.BUSINESS)
                                 showWorkspaceSwitchDialog = false
                             }
                             .testTag("switch_to_business_workspace"),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(AmarRadius.lg),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isBusinessSelected) EmeraldPrimary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface
+                            containerColor = if (isBusinessSelected) colors.accentTealSubtle else colors.surfaceElevated
                         ),
-                        border = if (isBusinessSelected) BorderStroke(1.5.dp, EmeraldPrimary) else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                        border = if (isBusinessSelected) BorderStroke(AmarBorderWidth.focused, colors.accentTeal) else BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle)
                     ) {
                         Row(
                             modifier = Modifier
@@ -1114,15 +1371,15 @@ fun HomeScreen(
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isBusinessSelected) EmeraldPrimary else MaterialTheme.colorScheme.surfaceVariant),
+                                    .clip(RoundedCornerShape(AmarRadius.md))
+                                    .background(if (isBusinessSelected) colors.accentTeal else colors.surfaceSubtle),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Business,
                                     contentDescription = null,
-                                    tint = if (isBusinessSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = if (isBusinessSelected) Color.White else colors.textSecondary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
@@ -1131,19 +1388,19 @@ fun HomeScreen(
                                     text = if (isBengali) "ব্যবসায়িক হিসাব" else "Business Account",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isBusinessSelected) EmeraldPrimary else MaterialTheme.colorScheme.onSurface
+                                    color = if (isBusinessSelected) colors.accentTeal else colors.textPrimary
                                 )
                                 Text(
                                     text = if (isBengali) "ব্যবসায়ের নগদ প্রবাহ, আয় ও বাণিজ্যিক খরচ" else "Business cashflow, revenues & trade expenses",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = colors.textSecondary
                                 )
                             }
                             if (isBusinessSelected) {
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = "Active",
-                                    tint = EmeraldPrimary,
+                                    tint = colors.accentTeal,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -1160,14 +1417,14 @@ fun HomeScreen(
                 ) {
                     Text(
                         text = if (isBengali) "প্রোফাইল পরিচালনা" else "Manage Profile",
-                        color = EmeraldPrimary,
+                        color = colors.primary,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showWorkspaceSwitchDialog = false }) {
-                    Text(if (isBengali) "বাতিল" else "Cancel")
+                    Text(if (isBengali) "বাতিল" else "Cancel", color = colors.textSecondary)
                 }
             }
         )
@@ -1183,50 +1440,55 @@ private fun MonthlyComparisonRow(
     isIncome: Boolean,
     isBengali: Boolean
 ) {
+    val colors = AmarTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.textSecondary,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 text = "${if (isBengali) "চলতি মাস: " else "This Month: "}${CurrencyFormatter.format(thisMonthAmount, isBengali)}",
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.tabular(),
                 fontWeight = FontWeight.Bold,
-                color = if (isIncome) IncomeGreen else ExpenseRed
+                color = if (isIncome) colors.positive else colors.negative
             )
             Text(
                 text = "${if (isBengali) "পূর্বের মাস: " else "Prev Month: "}${CurrencyFormatter.format(prevMonthAmount, isBengali)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelSmall.tabular(),
+                color = colors.textSecondary
             )
         }
+
+        Spacer(modifier = Modifier.width(8.dp))
 
         val sign = if (changePct > 0) "+" else ""
         val pctStr = "$sign${String.format("%.1f", changePct)}%"
         val displayPct = if (isBengali) CurrencyFormatter.toBengaliDigits(pctStr) else pctStr
 
         val badgeColor = if (isIncome) {
-            if (changePct >= 0) IncomeGreen else ExpenseRed
+            if (changePct >= 0) colors.positive else colors.negative
         } else {
-            if (changePct <= 0) IncomeGreen else ExpenseRed
+            if (changePct <= 0) colors.positive else colors.negative
         }
 
         Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = badgeColor.copy(alpha = 0.14f)
+            shape = RoundedCornerShape(AmarRadius.sm),
+            color = badgeColor.copy(alpha = 0.13f)
         ) {
             Text(
                 text = displayPct,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.tabular(),
                 fontWeight = FontWeight.Bold,
                 color = badgeColor,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
