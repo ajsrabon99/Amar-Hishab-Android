@@ -72,7 +72,8 @@ import com.ajyra.amarhishab.model.AccountType
 import com.ajyra.amarhishab.presentation.components.AccountingPeriodSelector
 import com.ajyra.amarhishab.presentation.components.AmarStatusBadge
 import com.ajyra.amarhishab.presentation.components.EmptyStateView
-import com.ajyra.amarhishab.presentation.components.StartIoBanner
+import com.ajyra.amarhishab.ads.AdPlacement
+import com.ajyra.amarhishab.presentation.components.AdMobBanner
 import com.ajyra.amarhishab.presentation.viewmodel.ReportMode
 import com.ajyra.amarhishab.presentation.viewmodel.ReportsViewModel
 import com.ajyra.amarhishab.ui.theme.AccountBkash
@@ -366,7 +367,10 @@ fun ReportsScreen(
             }
 
             item {
-                StartIoBanner(modifier = Modifier.testTag("startio_banner_reports"))
+                AdMobBanner(
+                    placement = AdPlacement.REPORTS,
+                    modifier = Modifier.testTag(AdPlacement.REPORTS.testTag)
+                )
             }
 
             // 3. Period Header Card

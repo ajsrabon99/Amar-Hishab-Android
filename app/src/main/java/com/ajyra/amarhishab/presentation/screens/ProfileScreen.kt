@@ -74,7 +74,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ajyra.amarhishab.presentation.components.AmarSectionHeader
 import com.ajyra.amarhishab.presentation.components.AmarStatusBadge
-import com.ajyra.amarhishab.presentation.components.StartIoBanner
+import com.ajyra.amarhishab.ads.AdPlacement
+import com.ajyra.amarhishab.presentation.components.AdMobBanner
 import com.ajyra.amarhishab.presentation.viewmodel.ProfileViewModel
 import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
 import com.ajyra.amarhishab.ui.theme.AmarRadius
@@ -481,7 +482,10 @@ fun ProfileScreen(
 
             item {
                 Spacer(modifier = Modifier.height(8.dp))
-                StartIoBanner(modifier = Modifier.testTag("startio_banner_profile"))
+                AdMobBanner(
+                    placement = AdPlacement.PROFILE,
+                    modifier = Modifier.testTag(AdPlacement.PROFILE.testTag)
+                )
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }

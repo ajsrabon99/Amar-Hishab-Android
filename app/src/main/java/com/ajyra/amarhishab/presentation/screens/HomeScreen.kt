@@ -99,7 +99,8 @@ import com.ajyra.amarhishab.presentation.components.DashboardSkeleton
 import com.ajyra.amarhishab.presentation.components.EmptyStateView
 import com.ajyra.amarhishab.presentation.components.HeroBalanceCard
 import com.ajyra.amarhishab.presentation.components.SmartSpendingCard
-import com.ajyra.amarhishab.presentation.components.StartIoBanner
+import com.ajyra.amarhishab.ads.AdPlacement
+import com.ajyra.amarhishab.presentation.components.AdMobBanner
 import com.ajyra.amarhishab.presentation.components.TransactionRowItem
 import com.ajyra.amarhishab.presentation.components.WalletHoldingsNoticeCard
 import com.ajyra.amarhishab.presentation.components.WorkspaceSwitcher
@@ -1239,7 +1240,10 @@ fun HomeScreen(
             }
 
             item {
-                StartIoBanner(modifier = Modifier.testTag("startio_banner_home"))
+                AdMobBanner(
+                    placement = AdPlacement.HOME,
+                    modifier = Modifier.testTag(AdPlacement.HOME.testTag)
+                )
             }
 
             item {

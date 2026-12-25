@@ -95,7 +95,8 @@ import com.ajyra.amarhishab.model.AccountBalanceSummary
 import com.ajyra.amarhishab.model.AccountCategoryType
 import com.ajyra.amarhishab.presentation.components.AmarSectionHeader
 import com.ajyra.amarhishab.presentation.components.AmarStatusBadge
-import com.ajyra.amarhishab.presentation.components.StartIoBanner
+import com.ajyra.amarhishab.ads.AdPlacement
+import com.ajyra.amarhishab.presentation.components.AdMobBanner
 import com.ajyra.amarhishab.presentation.components.WorkspaceSwitcher
 import com.ajyra.amarhishab.presentation.viewmodel.AccountManagementViewModel
 import com.ajyra.amarhishab.presentation.viewmodel.ProfileViewModel
@@ -760,7 +761,10 @@ fun AccountHubScreen(
 
             item {
                 Spacer(modifier = Modifier.height(6.dp))
-                StartIoBanner(modifier = Modifier.testTag("startio_banner_account"))
+                AdMobBanner(
+                    placement = AdPlacement.ACCOUNT,
+                    modifier = Modifier.testTag(AdPlacement.ACCOUNT.testTag)
+                )
                 Spacer(modifier = Modifier.height(18.dp))
             }
         }

@@ -20,9 +20,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import java.time.Duration
-import com.ajyra.amarhishab.ads.StartIoAdsManager
-import com.ajyra.amarhishab.ads.StartIoBannerViewHandle
-import com.ajyra.amarhishab.ads.StartIoGateway
+import com.ajyra.amarhishab.ads.AdMobAdsManager
+import com.ajyra.amarhishab.ads.AdMobBannerHandle
+import com.ajyra.amarhishab.ads.AdMobConsentManager
+import com.ajyra.amarhishab.ads.AdMobGateway
+import com.ajyra.amarhishab.ads.AdPlacement
 import com.ajyra.amarhishab.data.local.AmarHishabDatabase
 import com.ajyra.amarhishab.data.local.EncryptedSessionManager
 import com.ajyra.amarhishab.data.repository.AccountingPeriodRepository
@@ -92,30 +94,31 @@ class MultipleAccountsAndNavUnitTest {
     private lateinit var financeRepo: FinanceRepository
     private lateinit var accountVm: AccountManagementViewModel
 
-    private class FakeGateway : StartIoGateway {
+    private class FakeGateway : AdMobGateway {
         var bannerCalls = 0
 
         override fun initializeSdk(
             context: Context,
-            appId: String,
-            isDebugBuild: Boolean,
             onComplete: () -> Unit
         ) = onComplete()
 
         override fun createBanner(
             context: Context,
-            onReceive: () -> Unit,
-            onFail: () -> Unit,
+            adUnitId: String,
+            adWidthDp: Int,
+            placement: AdPlacement,
+            onLoaded: () -> Unit,
+            onFailed: (errorCode: Int, errorMessage: String?) -> Unit,
             onImpression: () -> Unit,
             onClick: () -> Unit
-        ): StartIoBannerViewHandle {
+        ): AdMobBannerHandle {
             bannerCalls++
-            return object : StartIoBannerViewHandle {
+            return object : AdMobBannerHandle {
                 override val view: View = View(context)
-                override fun load() { onReceive() }
+                override fun load() { onLoaded() }
                 override fun pause() {}
                 override fun resume() {}
-                override fun close() {}
+                override fun destroy() {}
             }
         }
     }
@@ -165,15 +168,18 @@ class MultipleAccountsAndNavUnitTest {
         accountVm = AccountManagementViewModel(accountRepo, debtRepo, financeRepo, sessionManager)
 
         fakeGateway = FakeGateway()
-        StartIoAdsManager.resetForTesting(resetInitialized = true)
-        StartIoAdsManager.setGatewayForTesting(fakeGateway)
+        AdMobAdsManager.resetForTesting()
+        AdMobConsentManager.resetForTesting()
+        AdMobAdsManager.setGatewayForTesting(fakeGateway)
+        AdMobConsentManager.setStateForTesting(canRequestAds = true, privacyOptionsRequired = false)
         setNetworkOnline(true)
-        StartIoAdsManager.initialize(context, isDebugBuild = false)
+        AdMobAdsManager.initializeIfAllowed(context, canRequestAds = true, isDebugBuild = true)
     }
 
     @After
     fun tearDown() {
-        StartIoAdsManager.resetForTesting(resetInitialized = true)
+        AdMobAdsManager.resetForTesting()
+        AdMobConsentManager.resetForTesting()
         db.close()
     }
 

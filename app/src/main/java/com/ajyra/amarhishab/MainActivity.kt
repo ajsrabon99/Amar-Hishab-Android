@@ -1,5 +1,6 @@
 package com.ajyra.amarhishab
 
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -8,6 +9,8 @@ import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -19,10 +22,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.ajyra.amarhishab.ads.AdMobAdsManager
+import com.ajyra.amarhishab.ads.AdMobConsentManager
 import com.ajyra.amarhishab.data.local.EncryptedSessionManager
 import com.ajyra.amarhishab.notifications.ExpenseReminderScheduler
 import com.ajyra.amarhishab.notifications.NotificationDispatcher
@@ -32,6 +38,8 @@ import com.ajyra.amarhishab.presentation.navigation.Screen
 import com.ajyra.amarhishab.presentation.screens.AnimatedSplashScreen
 import com.ajyra.amarhishab.presentation.screens.AppLockScreen
 import com.ajyra.amarhishab.ui.theme.AmarHishabTheme
+import com.ajyra.amarhishab.updates.InAppUpdateManager
+import com.ajyra.amarhishab.updates.InAppUpdateOverlay
 import com.ajyra.amarhishab.utils.BiometricHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +49,9 @@ class MainActivity : FragmentActivity() {
 
     private val deepLinkRequestFlow = MutableStateFlow<Pair<Int, String>?>(null)
     private var deepLinkSequence = 0
+
+    private lateinit var inAppUpdateManager: InAppUpdateManager
+    private lateinit var inAppUpdateLauncher: ActivityResultLauncher<IntentSenderRequest>
 
     private fun extractDestinationRoute(intent: Intent?): String? {
         val dest = intent?.getStringExtra(ExpenseReminderScheduler.EXTRA_DESTINATION)
@@ -63,7 +74,27 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        inAppUpdateManager = InAppUpdateManager(applicationContext)
+        inAppUpdateManager.attach()
+        inAppUpdateLauncher = registerForActivityResult(
+            ActivityResultContracts.StartIntentSenderForResult()
+        ) { result ->
+            inAppUpdateManager.onActivityResult(
+                resultCode = result.resultCode,
+                resultOkCode = Activity.RESULT_OK,
+                resultCanceledCode = Activity.RESULT_CANCELED
+            )
+        }
+
         com.ajyra.amarhishab.analytics.AnalyticsManager.initialize(applicationContext)
+        // Gather UMP consent first; initialize AdMob only when consent permits.
+        AdMobConsentManager.gatherConsent(this) {
+            AdMobAdsManager.initializeIfAllowed(
+                context = applicationContext,
+                canRequestAds = true
+            )
+        }
+
         val sessionManager = EncryptedSessionManager.getInstance(applicationContext)
         extractDestinationRoute(intent)?.let { route ->
             deepLinkRequestFlow.value = (++deepLinkSequence) to route
@@ -78,6 +109,7 @@ class MainActivity : FragmentActivity() {
             val isAppLockEnabled = remember { sessionManager.isAppLockEnabled() }
             var isUnlocked by remember { mutableStateOf(!isAppLockEnabled) }
             val deepLinkRequest by deepLinkRequestFlow.collectAsState()
+            val updateUiState by inAppUpdateManager.uiState.collectAsState()
 
             // Android 13+ Notification Permission Launcher
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -141,6 +173,13 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
+            // Check Google Play In-App Updates once per session after splash & unlock complete.
+            LaunchedEffect(isSplashFinished, isUnlocked) {
+                if (isSplashFinished && isUnlocked) {
+                    inAppUpdateManager.checkForUpdate()
+                }
+            }
+
             AmarHishabTheme(themeSetting = themeMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Crossfade(
@@ -175,6 +214,23 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                     }
+
+                    if (isSplashFinished && isUnlocked) {
+                        InAppUpdateOverlay(
+                            state = updateUiState,
+                            isBengali = isBengali,
+                            onUpdateNow = {
+                                inAppUpdateManager.startSelectedUpdate(inAppUpdateLauncher)
+                            },
+                            onMaybeLater = {
+                                inAppUpdateManager.postponeUpdate()
+                            },
+                            onRestartAndInstall = {
+                                inAppUpdateManager.completeFlexibleUpdate()
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
                 }
             }
         }
@@ -186,6 +242,16 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { NotificationDispatcher.flushDeferredIfOutsideQuietHours(applicationContext) }
         }
+        if (::inAppUpdateManager.isInitialized && ::inAppUpdateLauncher.isInitialized) {
+            inAppUpdateManager.onResumeCheck(inAppUpdateLauncher)
+        }
+    }
+
+    override fun onDestroy() {
+        if (::inAppUpdateManager.isInitialized) {
+            inAppUpdateManager.release()
+        }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -76,7 +76,8 @@ import com.ajyra.amarhishab.presentation.components.AccountingPeriodSelector
 import com.ajyra.amarhishab.presentation.components.AmarSearchField
 import com.ajyra.amarhishab.presentation.components.ArchivedReconciliationDialog
 import com.ajyra.amarhishab.presentation.components.EmptyStateView
-import com.ajyra.amarhishab.presentation.components.StartIoBanner
+import com.ajyra.amarhishab.ads.AdPlacement
+import com.ajyra.amarhishab.presentation.components.AdMobBanner
 import com.ajyra.amarhishab.presentation.components.TransactionRowItem
 import com.ajyra.amarhishab.presentation.viewmodel.SortOption
 import com.ajyra.amarhishab.presentation.viewmodel.TransactionsViewModel
@@ -708,7 +709,10 @@ fun TransactionsScreen(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            StartIoBanner(modifier = Modifier.testTag("startio_banner_transactions"))
+            AdMobBanner(
+                placement = AdPlacement.TRANSACTIONS,
+                modifier = Modifier.testTag(AdPlacement.TRANSACTIONS.testTag)
+            )
             Spacer(modifier = Modifier.height(4.dp))
 
             // Transaction list with dedicated Carry-Forward / Opening Balance highlight section

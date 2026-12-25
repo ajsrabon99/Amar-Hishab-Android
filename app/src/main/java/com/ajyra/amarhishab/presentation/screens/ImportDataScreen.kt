@@ -74,7 +74,8 @@ import com.ajyra.amarhishab.data.service.ImportAnalysis
 import com.ajyra.amarhishab.data.service.ImportResult
 import com.ajyra.amarhishab.model.TransactionType
 import com.ajyra.amarhishab.presentation.components.AmarMetricTile
-import com.ajyra.amarhishab.presentation.components.StartIoBanner
+import com.ajyra.amarhishab.ads.AdPlacement
+import com.ajyra.amarhishab.presentation.components.AdMobBanner
 import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
 import com.ajyra.amarhishab.ui.theme.AmarRadius
 import com.ajyra.amarhishab.ui.theme.AmarSpacing
@@ -671,7 +672,10 @@ fun ImportDataScreen(
                 }
             }
 
-            StartIoBanner(modifier = Modifier.testTag("startio_banner_import_data"))
+            AdMobBanner(
+                placement = AdPlacement.IMPORT_DATA,
+                modifier = Modifier.testTag(AdPlacement.IMPORT_DATA.testTag)
+            )
         }
     }
 

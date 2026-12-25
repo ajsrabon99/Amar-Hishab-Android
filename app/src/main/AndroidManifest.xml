@@ -28,15 +28,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.AmarHishab">
 
-        <!-- Start.io SDK App ID (Banner-only monetization) -->
+        <!-- Google AdMob App ID (Banner-only monetization; resolved per buildType via manifestPlaceholders) -->
         <meta-data
-            android:name="com.startapp.sdk.APPLICATION_ID"
-            android:value="211226167" />
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
 
-        <!-- Explicitly disable Start.io Return Ads -->
+        <!-- Delay AdMob measurement until explicit initialization after UMP consent check -->
         <meta-data
-            android:name="com.startapp.sdk.RETURN_ADS_ENABLED"
-            android:value="false" />
+            android:name="com.google.android.gms.ads.DELAY_APP_MEASUREMENT_INIT"
+            android:value="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

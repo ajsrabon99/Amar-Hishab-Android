@@ -130,6 +130,14 @@ import com.ajyra.amarhishab.ui.theme.IncomeGreen
 import kotlinx.coroutines.launch
 import com.ajyra.amarhishab.BuildConfig
 import com.ajyra.amarhishab.R
+import android.app.Activity
+import com.ajyra.amarhishab.ads.AdMobAdsManager
+import com.ajyra.amarhishab.ads.AdMobConsentManager
+import com.ajyra.amarhishab.ads.AdMobRewardedManager
+import com.ajyra.amarhishab.ads.RewardedPlacement
+import com.ajyra.amarhishab.ads.RewardedShowResult
+import com.ajyra.amarhishab.presentation.components.RewardedOptInDialog
+import androidx.compose.material.icons.filled.PrivacyTip
 import com.ajyra.amarhishab.data.local.ReleaseNotesRepository
 import com.ajyra.amarhishab.data.repository.GitHubUpdateRepository
 import com.ajyra.amarhishab.model.AppUpdateInfo
@@ -185,6 +193,8 @@ fun SettingsScreen(
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var restoreResult by remember { mutableStateOf<RestoreResult?>(null) }
     var backupError by remember { mutableStateOf<String?>(null) }
+    var showGuardianRewardOptIn by remember { mutableStateOf(false) }
+    var isLoadingGuardianReward by remember { mutableStateOf(false) }
 
     var hasNotifPermission by remember {
         mutableStateOf(ExpenseReminderScheduler.areAppNotificationsAllowed(context))
@@ -1518,12 +1528,62 @@ fun SettingsScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = { restoreResult = null },
+                    onClick = {
+                        val wasSuccess = result.success
+                        restoreResult = null
+                        if (wasSuccess && AdMobRewardedManager.canOfferOptIn(context, RewardedPlacement.BACKUP_RESTORE)) {
+                            showGuardianRewardOptIn = true
+                        }
+                    },
                     shape = RoundedCornerShape(AmarRadius.md),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = Color.White)
                 ) {
                     Text(if (isBengali) "ঠিক আছে" else "Done", fontWeight = FontWeight.SemiBold)
                 }
+            }
+        )
+    }
+
+    // Optional, strictly opt-in non-monetary Rewarded Ad AFTER backup restore has already completed.
+    if (showGuardianRewardOptIn) {
+        RewardedOptInDialog(
+            placement = RewardedPlacement.BACKUP_RESTORE,
+            isBengali = isBengali,
+            isLoading = isLoadingGuardianReward,
+            onWatchAd = {
+                val activity = AdMobRewardedManager.findActivity(context)
+                if (activity == null) {
+                    showGuardianRewardOptIn = false
+                    return@RewardedOptInDialog
+                }
+                isLoadingGuardianReward = true
+                AdMobRewardedManager.loadAndShowOptIn(
+                    activity = activity,
+                    placement = RewardedPlacement.BACKUP_RESTORE
+                ) { rewardResult ->
+                    isLoadingGuardianReward = false
+                    showGuardianRewardOptIn = false
+                    scope.launch {
+                        when (rewardResult) {
+                            is RewardedShowResult.RewardEarned -> snackbarHostState.showSnackbar(
+                                if (isBengali) {
+                                    "ডেটা গার্ডিয়ান ব্যাজ অর্জিত! (মোট পয়েন্ট: ${rewardResult.totalBadgePoints})"
+                                } else {
+                                    "Data Guardian Badge earned! (Total points: ${rewardResult.totalBadgePoints})"
+                                }
+                            )
+                            is RewardedShowResult.DismissedWithoutReward -> snackbarHostState.showSnackbar(
+                                if (isBengali) "বিজ্ঞাপন সম্পূর্ণ হয়নি — ব্যাজ যোগ করা হয়নি।" else "Ad closed before completion — badge not awarded."
+                            )
+                            is RewardedShowResult.Unavailable -> snackbarHostState.showSnackbar(
+                                if (isBengali) "এই মুহূর্তে কোনো বিজ্ঞাপন উপলব্ধ নেই।" else "No rewarded ad available right now."
+                            )
+                        }
+                    }
+                }
+            },
+            onSkip = {
+                showGuardianRewardOptIn = false
             }
         )
     }
@@ -1868,40 +1928,72 @@ fun SettingsScreen(
                     border = BorderStroke(AmarBorderWidth.hairline, colors.borderSubtle),
                     elevation = CardDefaults.cardElevation(defaultElevation = AmarElevation.none)
                 ) {
-                    SettingsOptionRow(
-                        icon = Icons.Default.Fingerprint,
-                        title = if (isBengali) "বায়োমেট্রিক অ্যাপ লক" else "Biometric App Lock",
-                        subtitle = if (isBengali) "অ্যাপ খোলার সময় ফিঙ্গারপ্রিন্ট বা ডিভাইস লক চাইবে" else "Require fingerprint or PIN to open app",
-                        trailingContent = {
-                            AmarSwitch(
-                                checked = biometricLock,
-                                onCheckedChange = { enable ->
-                                    if (enable) {
-                                        if (BiometricHelper.isBiometricAvailable(context)) {
-                                            val activity = context as? FragmentActivity
-                                            if (activity != null) {
-                                                BiometricHelper.showBiometricPrompt(
-                                                    activity = activity,
-                                                    title = if (isBengali) "বায়োমেট্রিক লক নিশ্চিতকরণ" else "Confirm Biometric Lock",
-                                                    subtitle = if (isBengali) "অ্যাপ সুরক্ষায় বায়োমেট্রিক সক্রিয় করতে প্রমাণীকরণ করুন" else "Authenticate to enable local app privacy lock",
-                                                    onSuccess = {
-                                                        viewModel.toggleAppLock(true)
-                                                    },
-                                                    onError = {}
-                                                )
+                    val isPrivacyOptionsRequired by AdMobConsentManager.isPrivacyOptionsRequiredFlow.collectAsState()
+                    Column {
+                        SettingsOptionRow(
+                            icon = Icons.Default.Fingerprint,
+                            title = if (isBengali) "বায়োমেট্রিক অ্যাপ লক" else "Biometric App Lock",
+                            subtitle = if (isBengali) "অ্যাপ খোলার সময় ফিঙ্গারপ্রিন্ট বা ডিভাইস লক চাইবে" else "Require fingerprint or PIN to open app",
+                            trailingContent = {
+                                AmarSwitch(
+                                    checked = biometricLock,
+                                    onCheckedChange = { enable ->
+                                        if (enable) {
+                                            if (BiometricHelper.isBiometricAvailable(context)) {
+                                                val activity = context as? FragmentActivity
+                                                if (activity != null) {
+                                                    BiometricHelper.showBiometricPrompt(
+                                                        activity = activity,
+                                                        title = if (isBengali) "বায়োমেট্রিক লক নিশ্চিতকরণ" else "Confirm Biometric Lock",
+                                                        subtitle = if (isBengali) "অ্যাপ সুরক্ষায় বায়োমেট্রিক সক্রিয় করতে প্রমাণীকরণ করুন" else "Authenticate to enable local app privacy lock",
+                                                        onSuccess = {
+                                                            viewModel.toggleAppLock(true)
+                                                        },
+                                                        onError = {}
+                                                    )
+                                                } else {
+                                                    viewModel.toggleAppLock(true)
+                                                }
                                             } else {
                                                 viewModel.toggleAppLock(true)
                                             }
                                         } else {
-                                            viewModel.toggleAppLock(true)
+                                            viewModel.toggleAppLock(false)
                                         }
-                                    } else {
-                                        viewModel.toggleAppLock(false)
+                                    }
+                                )
+                            }
+                        )
+                        if (isPrivacyOptionsRequired) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = AmarSpacing.md),
+                                thickness = AmarBorderWidth.hairline,
+                                color = colors.borderSubtle
+                            )
+                            SettingsOptionRow(
+                                icon = Icons.Default.PrivacyTip,
+                                title = if (isBengali) "বিজ্ঞাপন গোপনীয়তা সেটিংস" else "Ad Privacy Options",
+                                subtitle = if (isBengali) "আপনার বিজ্ঞাপন সম্মতি ও গোপনীয়তা পছন্দ পরিবর্তন করুন" else "Manage your ad consent and privacy choices",
+                                onClick = {
+                                    val activity = context as? Activity
+                                    if (activity != null) {
+                                        AdMobConsentManager.showPrivacyOptionsForm(activity) { errorMessage ->
+                                            if (AdMobConsentManager.canRequestAds()) {
+                                                AdMobAdsManager.initializeIfAllowed(activity)
+                                            }
+                                            if (errorMessage != null) {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        if (isBengali) "গোপনীয়তা ফর্ম খোলা যায়নি" else "Unable to open privacy options"
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             )
                         }
-                    )
+                    }
                 }
             }
 

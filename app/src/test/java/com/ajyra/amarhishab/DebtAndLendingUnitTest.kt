@@ -20,9 +20,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import java.time.Duration
-import com.ajyra.amarhishab.ads.StartIoAdsManager
-import com.ajyra.amarhishab.ads.StartIoBannerViewHandle
-import com.ajyra.amarhishab.ads.StartIoGateway
+import com.ajyra.amarhishab.ads.AdMobAdsManager
+import com.ajyra.amarhishab.ads.AdMobBannerHandle
+import com.ajyra.amarhishab.ads.AdMobConsentManager
+import com.ajyra.amarhishab.ads.AdMobGateway
+import com.ajyra.amarhishab.ads.AdPlacement
 import com.ajyra.amarhishab.data.local.AmarHishabDatabase
 import com.ajyra.amarhishab.data.local.EncryptedSessionManager
 import com.ajyra.amarhishab.data.repository.AccountingPeriodRepository
@@ -129,39 +131,43 @@ class DebtAndLendingUnitTest {
         )
 
         adShowCount = 0
-        StartIoAdsManager.resetForTesting(resetInitialized = true)
-        StartIoAdsManager.setGatewayForTesting(object : StartIoGateway {
+        AdMobAdsManager.resetForTesting()
+        AdMobConsentManager.resetForTesting()
+        AdMobAdsManager.setGatewayForTesting(object : AdMobGateway {
             override fun initializeSdk(
                 context: Context,
-                appId: String,
-                isDebugBuild: Boolean,
                 onComplete: () -> Unit
             ) = onComplete()
 
             override fun createBanner(
                 context: Context,
-                onReceive: () -> Unit,
-                onFail: () -> Unit,
+                adUnitId: String,
+                adWidthDp: Int,
+                placement: AdPlacement,
+                onLoaded: () -> Unit,
+                onFailed: (errorCode: Int, errorMessage: String?) -> Unit,
                 onImpression: () -> Unit,
                 onClick: () -> Unit
-            ): StartIoBannerViewHandle = object : StartIoBannerViewHandle {
+            ): AdMobBannerHandle = object : AdMobBannerHandle {
                 override val view: View = View(context)
-                override fun load() { onReceive() }
+                override fun load() { onLoaded() }
                 override fun pause() {}
                 override fun resume() {}
-                override fun close() {}
+                override fun destroy() {}
             }
         })
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = ShadowNetworkCapabilities.newInstance()
         Shadows.shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         Shadows.shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
-        StartIoAdsManager.initialize(context, isDebugBuild = false)
+        AdMobConsentManager.setStateForTesting(canRequestAds = true, privacyOptionsRequired = false)
+        AdMobAdsManager.initializeIfAllowed(context, canRequestAds = true, isDebugBuild = true)
     }
 
     @After
     fun tearDown() {
-        StartIoAdsManager.resetForTesting(resetInitialized = true)
+        AdMobAdsManager.resetForTesting()
+        AdMobConsentManager.resetForTesting()
         db.close()
     }
 
@@ -340,7 +346,7 @@ class DebtAndLendingUnitTest {
     }
 
     @Test
-    fun `creating and saving debt record in UI never shows StartIo ads`() = runBlocking {
+    fun `creating and saving debt record in UI never shows AdMob ads`() = runBlocking {
         periodRepo.ensureActivePeriod("PERSONAL")
         accountRepo.ensureDefaultAccountsSeeded()
 

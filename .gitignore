@@ -1,0 +1,28 @@
+# Google Play Upload Keystore & signing credentials (NEVER commit)
+keystore/
+*.jks
+*.keystore
+*.keystore.base64
+keystore.properties
+
+# Local SDK, environment, and secrets
+local.properties
+.env
+
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+app/build/
+.build-outputs/
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# OS metadata
+.DS_Store
+Thumbs.db

@@ -86,7 +86,13 @@ import com.ajyra.amarhishab.model.SmartSavingsPlan
 import com.ajyra.amarhishab.presentation.components.AmarSectionHeader
 import com.ajyra.amarhishab.presentation.components.AmarStatusBadge
 import com.ajyra.amarhishab.presentation.components.EmptyStateView
-import com.ajyra.amarhishab.presentation.components.StartIoBanner
+import androidx.compose.ui.platform.LocalContext
+import com.ajyra.amarhishab.ads.AdMobRewardedManager
+import com.ajyra.amarhishab.ads.AdPlacement
+import com.ajyra.amarhishab.ads.RewardedPlacement
+import com.ajyra.amarhishab.ads.RewardedShowResult
+import com.ajyra.amarhishab.presentation.components.AdMobBanner
+import com.ajyra.amarhishab.presentation.components.RewardedOptInDialog
 import com.ajyra.amarhishab.presentation.viewmodel.SavingsGoalsViewModel
 import com.ajyra.amarhishab.ui.theme.AmarBorderWidth
 import com.ajyra.amarhishab.ui.theme.AmarElevation
@@ -125,6 +131,9 @@ fun SavingsGoalsScreen(
     var goalToEdit by remember { mutableStateOf<SavingsGoal?>(null) }
     var goalToDelete by remember { mutableStateOf<SavingsGoal?>(null) }
     var goalToAddMoney by remember { mutableStateOf<SavingsGoal?>(null) }
+    val context = LocalContext.current
+    var showSaverRewardOptIn by remember { mutableStateOf(false) }
+    var isLoadingSaverReward by remember { mutableStateOf(false) }
     val colors = AmarTheme.colors
 
     Scaffold(
@@ -272,7 +281,10 @@ fun SavingsGoalsScreen(
 
                 // Banner Ad
                 item {
-                    StartIoBanner(modifier = Modifier.testTag("startio_banner_savings_goals"))
+                    AdMobBanner(
+                        placement = AdPlacement.SAVINGS_GOALS,
+                        modifier = Modifier.testTag(AdPlacement.SAVINGS_GOALS.testTag)
+                    )
                 }
 
                 // Header for All Goals
@@ -388,6 +400,9 @@ fun SavingsGoalsScreen(
                                 if (isBengali) "টাকা সফলভাবে জমা হয়েছে!" else "Money saved toward goal!"
                             )
                         }
+                        if (AdMobRewardedManager.canOfferOptIn(context, RewardedPlacement.SAVINGS_GOAL_SAVE_MONEY)) {
+                            showSaverRewardOptIn = true
+                        }
                     } else {
                         scope.launch {
                             snackbarHostState.showSnackbar(
@@ -396,6 +411,50 @@ fun SavingsGoalsScreen(
                         }
                     }
                 }
+            }
+        )
+    }
+
+    // Optional, strictly opt-in non-monetary Rewarded Ad AFTER savings deposit has already succeeded.
+    if (showSaverRewardOptIn) {
+        RewardedOptInDialog(
+            placement = RewardedPlacement.SAVINGS_GOAL_SAVE_MONEY,
+            isBengali = isBengali,
+            isLoading = isLoadingSaverReward,
+            onWatchAd = {
+                val activity = AdMobRewardedManager.findActivity(context)
+                if (activity == null) {
+                    showSaverRewardOptIn = false
+                    return@RewardedOptInDialog
+                }
+                isLoadingSaverReward = true
+                AdMobRewardedManager.loadAndShowOptIn(
+                    activity = activity,
+                    placement = RewardedPlacement.SAVINGS_GOAL_SAVE_MONEY
+                ) { result ->
+                    isLoadingSaverReward = false
+                    showSaverRewardOptIn = false
+                    scope.launch {
+                        when (result) {
+                            is RewardedShowResult.RewardEarned -> snackbarHostState.showSnackbar(
+                                if (isBengali) {
+                                    "সেভার মাইলস্টোন ব্যাজ অর্জিত! (মোট পয়েন্ট: ${result.totalBadgePoints})"
+                                } else {
+                                    "Saver Milestone Badge earned! (Total points: ${result.totalBadgePoints})"
+                                }
+                            )
+                            is RewardedShowResult.DismissedWithoutReward -> snackbarHostState.showSnackbar(
+                                if (isBengali) "বিজ্ঞাপন সম্পূর্ণ হয়নি — ব্যাজ যোগ করা হয়নি।" else "Ad closed before completion — badge not awarded."
+                            )
+                            is RewardedShowResult.Unavailable -> snackbarHostState.showSnackbar(
+                                if (isBengali) "এই মুহূর্তে কোনো বিজ্ঞাপন উপলব্ধ নেই।" else "No rewarded ad available right now."
+                            )
+                        }
+                    }
+                }
+            },
+            onSkip = {
+                showSaverRewardOptIn = false
             }
         )
     }

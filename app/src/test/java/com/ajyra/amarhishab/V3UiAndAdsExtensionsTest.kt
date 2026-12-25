@@ -19,9 +19,11 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
-import com.ajyra.amarhishab.ads.StartIoAdsManager
-import com.ajyra.amarhishab.ads.StartIoBannerViewHandle
-import com.ajyra.amarhishab.ads.StartIoGateway
+import com.ajyra.amarhishab.ads.AdMobAdsManager
+import com.ajyra.amarhishab.ads.AdMobBannerHandle
+import com.ajyra.amarhishab.ads.AdMobConsentManager
+import com.ajyra.amarhishab.ads.AdMobGateway
+import com.ajyra.amarhishab.ads.AdPlacement
 import com.ajyra.amarhishab.data.local.AmarHishabDatabase
 import com.ajyra.amarhishab.data.local.CategoryManager
 import com.ajyra.amarhishab.data.local.EncryptedSessionManager
@@ -98,35 +100,36 @@ class V3UiAndAdsExtensionsTest {
     private var fakeToday = "2026-10-15"
     private var fakeMillis = 1710000000000L
 
-    private class FakeAdsGateway : StartIoGateway {
+    private class FakeAdsGateway : AdMobGateway {
         var bannerCreateCalls = 0
         var bannerLoadCalls = 0
 
         override fun initializeSdk(
             context: Context,
-            appId: String,
-            isDebugBuild: Boolean,
             onComplete: () -> Unit
         ) = onComplete()
 
         override fun createBanner(
             context: Context,
-            onReceive: () -> Unit,
-            onFail: () -> Unit,
+            adUnitId: String,
+            adWidthDp: Int,
+            placement: AdPlacement,
+            onLoaded: () -> Unit,
+            onFailed: (errorCode: Int, errorMessage: String?) -> Unit,
             onImpression: () -> Unit,
             onClick: () -> Unit
-        ): StartIoBannerViewHandle {
+        ): AdMobBannerHandle {
             bannerCreateCalls++
             val v = View(context)
-            return object : StartIoBannerViewHandle {
+            return object : AdMobBannerHandle {
                 override val view: View get() = v
                 override fun load() {
                     bannerLoadCalls++
-                    onReceive()
+                    onLoaded()
                 }
                 override fun pause() = Unit
                 override fun resume() = Unit
-                override fun close() = Unit
+                override fun destroy() = Unit
             }
         }
     }
@@ -155,11 +158,13 @@ class V3UiAndAdsExtensionsTest {
     fun setup() {
         ShadowChoreographer.setPostFrameCallbackDelay(16)
         context = RuntimeEnvironment.getApplication()
-        StartIoAdsManager.resetForTesting(resetInitialized = true)
+        AdMobAdsManager.resetForTesting()
+        AdMobConsentManager.resetForTesting()
         fakeGateway = FakeAdsGateway()
-        StartIoAdsManager.setGatewayForTesting(fakeGateway)
+        AdMobAdsManager.setGatewayForTesting(fakeGateway)
+        AdMobConsentManager.setStateForTesting(canRequestAds = true, privacyOptionsRequired = false)
         setNetworkOnline(true)
-        StartIoAdsManager.initialize(context, isDebugBuild = false)
+        AdMobAdsManager.initializeIfAllowed(context, canRequestAds = true, isDebugBuild = true)
 
         db = Room.inMemoryDatabaseBuilder(context, AmarHishabDatabase::class.java)
             .allowMainThreadQueries()
@@ -189,7 +194,8 @@ class V3UiAndAdsExtensionsTest {
 
     @After
     fun tearDown() {
-        StartIoAdsManager.resetForTesting(resetInitialized = true)
+        AdMobAdsManager.resetForTesting()
+        AdMobConsentManager.resetForTesting()
         db.close()
     }
 
