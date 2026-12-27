@@ -1,3 +1,4 @@
+
 name: Android Release Build
 
 on:
@@ -24,6 +25,17 @@ jobs:
       - name: Set Up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Restore Firebase Configuration securely
+      - name: Restore Firebase Configuration
+        env:
+          FIREBASE_CONFIG_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -e
+          test -n "$FIREBASE_CONFIG_BASE64"
+          echo "$FIREBASE_CONFIG_BASE64" | base64 --decode > app/google-services.json
+          test -s app/google-services.json
+
+      # Configure Google Play Upload Signing
       - name: Configure Upload Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
@@ -74,4 +86,4 @@ jobs:
       - name: Cleanup Signing Files
         if: always()
         run: |
-          rm -f upload-keystore.jks keystore.properties
+          rm -f upload-keystore.jks keystore.properties app/google-services.json
